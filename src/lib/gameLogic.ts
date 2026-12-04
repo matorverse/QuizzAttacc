@@ -3,77 +3,257 @@
 export interface GameState {
     matchId: string
     playerId: string
+    playerSecret?: string
     opponentId: string
     currentQuestionOrder: number
     totalQuestions: number
     timePerQuestion: number
     topic: string
     difficulty: string
+    isLocal?: boolean
 }
 
-export const saveGameState = (state: GameState) => {
-    localStorage.setItem('quizexe_game_state', JSON.stringify(state))
-    // Also save persistent player ID so results and rematches survive state resets
+export interface PlayerIdentity {
+    playerId: string
+    playerSecret?: string
+}
+
+const GAME_STATE_KEY = 'quizexe_game_state'
+const PLAYER_ID_KEY = 'quizexe_persistent_player_id'
+const PLAYER_SECRET_KEY = 'quizexe_persistent_player_secret'
+const MATCH_CREDENTIALS_KEY = 'quizexe_match_credentials'
+const DISPLAY_NAME_KEY = 'quizexe_display_name'
+const REMATCH_PRESET_KEY = 'quizexe_rematch_preset'
+const WAITING_ROOM_KEY = 'quizexe_waiting_room'
+
+function safeGetStorage(storage: Storage | undefined, key: string): string | null {
+    if (!storage) return null
+    try {
+        return storage.getItem(key)
+    } catch {
+        return null
+    }
+}
+
+function safeSetStorage(storage: Storage | undefined, key: string, value: string): void {
+    if (!storage) return
+    try {
+        storage.setItem(key, value)
+    } catch {
+        // Ignore storage quota or private-browsing exceptions
+    }
+}
+
+function safeRemoveStorage(storage: Storage | undefined, key: string): void {
+    if (!storage) return
+    try {
+        storage.removeItem(key)
+    } catch {
+        // Ignore storage errors
+    }
+}
+
+export const saveGameState = (state: GameState): void => {
+    const ls = typeof localStorage !== 'undefined' ? localStorage : undefined
+    safeSetStorage(ls, GAME_STATE_KEY, JSON.stringify(state))
     if (state.playerId) {
-        localStorage.setItem('quizexe_persistent_player_id', state.playerId)
+        saveMatchCredentials(state.matchId, state.playerId, state.playerSecret)
+        if (!state.isLocal && !state.matchId.startsWith('match-')) {
+            safeSetStorage(ls, PLAYER_ID_KEY, state.playerId)
+            if (state.playerSecret) {
+                safeSetStorage(ls, PLAYER_SECRET_KEY, state.playerSecret)
+            }
+        }
     }
 }
 
 export const loadGameState = (): GameState | null => {
-    const saved = localStorage.getItem('quizexe_game_state')
-    return saved ? JSON.parse(saved) : null
+    const ls = typeof localStorage !== 'undefined' ? localStorage : undefined
+    const saved = safeGetStorage(ls, GAME_STATE_KEY)
+    if (!saved) return null
+    try {
+        const parsed = JSON.parse(saved)
+        if (parsed && typeof parsed.matchId === 'string' && typeof parsed.playerId === 'string') {
+            return parsed as GameState
+        }
+        return null
+    } catch {
+        return null
+    }
+}
+
+export const saveMatchCredentials = (matchId: string, playerId: string, playerSecret?: string): void => {
+    if (!matchId || !playerId) return
+    const ls = typeof localStorage !== 'undefined' ? localStorage : undefined
+    const raw = safeGetStorage(ls, MATCH_CREDENTIALS_KEY)
+    let map: Record<string, PlayerIdentity> = {}
+    if (raw) {
+        try {
+            const parsed = JSON.parse(raw)
+            if (parsed && typeof parsed === 'object') map = parsed
+        } catch {
+            map = {}
+        }
+    }
+
+    // Keep map bounded to recent 20 matches
+    const keys = Object.keys(map)
+    if (keys.length >= 20) {
+        delete map[keys[0]]
+    }
+
+    map[matchId] = { playerId, playerSecret }
+    safeSetStorage(ls, MATCH_CREDENTIALS_KEY, JSON.stringify(map))
+}
+
+export const getMatchCredentials = (matchId?: string | null): PlayerIdentity | null => {
+    const ls = typeof localStorage !== 'undefined' ? localStorage : undefined
+    if (matchId) {
+        const raw = safeGetStorage(ls, MATCH_CREDENTIALS_KEY)
+        if (raw) {
+            try {
+                const map = JSON.parse(raw)
+                if (map?.[matchId]?.playerId) {
+                    return map[matchId] as PlayerIdentity
+                }
+            } catch {
+                // ignore malformed storage
+            }
+        }
+    }
+    const state = loadGameState()
+    if (state && (!matchId || state.matchId === matchId)) {
+        return { playerId: state.playerId, playerSecret: state.playerSecret }
+    }
+    return null
+}
+
+export const getPersistentIdentity = (): PlayerIdentity | null => {
+    const ls = typeof localStorage !== 'undefined' ? localStorage : undefined
+    const playerId = safeGetStorage(ls, PLAYER_ID_KEY)
+    if (!playerId) return null
+    const playerSecret = safeGetStorage(ls, PLAYER_SECRET_KEY) || undefined
+    return { playerId, playerSecret }
 }
 
 export const getPersistentPlayerId = (): string | null => {
-    return localStorage.getItem('quizexe_persistent_player_id')
+    return getPersistentIdentity()?.playerId ?? null
 }
 
-export const clearGameState = () => {
-    localStorage.removeItem('quizexe_game_state')
+export const saveDisplayName = (name: string): void => {
+    const trimmed = name.trim()
+    if (trimmed) {
+        const ls = typeof localStorage !== 'undefined' ? localStorage : undefined
+        safeSetStorage(ls, DISPLAY_NAME_KEY, trimmed)
+    }
 }
+
+export const loadDisplayName = (): string => {
+    const ls = typeof localStorage !== 'undefined' ? localStorage : undefined
+    return safeGetStorage(ls, DISPLAY_NAME_KEY) || ''
+}
+
+export const saveRematchPreset = (preset: {
+    topic: string
+    difficulty: string
+    questionCount: number
+    timePerQuestion: number
+}): void => {
+    const ss = typeof sessionStorage !== 'undefined' ? sessionStorage : undefined
+    safeSetStorage(ss, REMATCH_PRESET_KEY, JSON.stringify(preset))
+}
+
+export const consumeRematchPreset = () => {
+    const ss = typeof sessionStorage !== 'undefined' ? sessionStorage : undefined
+    const raw = safeGetStorage(ss, REMATCH_PRESET_KEY)
+    if (!raw) return null
+    safeRemoveStorage(ss, REMATCH_PRESET_KEY)
+    try {
+        return JSON.parse(raw)
+    } catch {
+        return null
+    }
+}
+
+export const clearRematchPreset = (): void => {
+    const ss = typeof sessionStorage !== 'undefined' ? sessionStorage : undefined
+    safeRemoveStorage(ss, REMATCH_PRESET_KEY)
+}
+
+export interface WaitingRoomSession {
+    roomCode: string
+    matchId: string
+    playerId: string
+    playerSecret?: string
+    isLocal: boolean
+    topic: string
+    difficulty: string
+    questionCount: number
+    timePerQuestion: number
+}
+
+export const saveWaitingRoom = (waiting: WaitingRoomSession): void => {
+    const ss = typeof sessionStorage !== 'undefined' ? sessionStorage : undefined
+    safeSetStorage(ss, WAITING_ROOM_KEY, JSON.stringify(waiting))
+}
+
+export const loadWaitingRoom = (): WaitingRoomSession | null => {
+    const ss = typeof sessionStorage !== 'undefined' ? sessionStorage : undefined
+    const raw = safeGetStorage(ss, WAITING_ROOM_KEY)
+    if (!raw) return null
+    try {
+        const parsed = JSON.parse(raw)
+        return parsed?.roomCode && parsed?.matchId ? parsed : null
+    } catch {
+        return null
+    }
+}
+
+export const clearWaitingRoom = (): void => {
+    const ss = typeof sessionStorage !== 'undefined' ? sessionStorage : undefined
+    safeRemoveStorage(ss, WAITING_ROOM_KEY)
+}
+
+const NAMED_HTML_ENTITIES: Record<string, string> = {
+    quot: '"', apos: "'", amp: '&', lt: '<', gt: '>', nbsp: ' ', deg: '°',
+    eacute: 'é', Eacute: 'É', egrave: 'è', Egrave: 'È', ecirc: 'ê', euml: 'ë', Euml: 'Ë',
+    aacute: 'á', Aacute: 'Á', agrave: 'à', acirc: 'â', auml: 'ä', Auml: 'Ä', aring: 'å', Aring: 'Å', aelig: 'æ', AElig: 'Æ',
+    iacute: 'í', Iacute: 'Í', igrave: 'ì', icirc: 'î', iuml: 'ï', Iuml: 'Ï',
+    oacute: 'ó', Oacute: 'Ó', ograve: 'ò', ocirc: 'ô', ouml: 'ö', Ouml: 'Ö', oslash: 'ø', Oslash: 'Ø',
+    uacute: 'ú', Uacute: 'Ú', ugrave: 'ù', ucirc: 'û', uuml: 'ü', Uuml: 'Ü',
+    ntilde: 'ñ', Ntilde: 'Ñ', ccedil: 'ç', Ccedil: 'Ç', szlig: 'ß', micro: 'µ',
+    shy: '', hellip: '…', rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', ndash: '–', mdash: '—',
+    copy: '©', reg: '®', trade: '™', euro: '€', pound: '£', yen: '¥', cent: '¢', times: '×', divide: '÷',
+}
+
+const DEC_ENTITY_RE = /&#(\d+);/g
+const HEX_ENTITY_RE = /&#x([0-9a-fA-F]+);/g
+const NAMED_ENTITY_RE = /&([a-zA-Z]+);/g
 
 // Robust HTML entity decoder for OpenTDB trivia questions
 export const decodeHtmlEntities = (text: string): string => {
-    if (!text) return ''
+    if (!text || !text.includes('&')) return text || ''
     return text
-        .replace(/&quot;/g, '"')
-        .replace(/&#039;/g, "'")
-        .replace(/&#39;/g, "'")
-        .replace(/&#x27;/g, "'")
-        .replace(/&apos;/g, "'")
-        .replace(/&amp;/g, '&')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&deg;/g, '°')
-        .replace(/&eacute;/g, 'é')
-        .replace(/&egrave;/g, 'è')
-        .replace(/&aacute;/g, 'á')
-        .replace(/&ntilde;/g, 'ñ')
-        .replace(/&oacute;/g, 'ó')
-        .replace(/&uuml;/g, 'ü')
-        .replace(/&ouml;/g, 'ö')
-        .replace(/&auml;/g, 'ä')
-        .replace(/&shy;/g, '')
-        .replace(/&hellip;/g, '…')
-        .replace(/&rsquo;/g, "'")
-        .replace(/&lsquo;/g, "'")
-        .replace(/&rdquo;/g, '"')
-        .replace(/&ldquo;/g, '"')
-        .replace(/&ndash;/g, '–')
-        .replace(/&mdash;/g, '—')
-        .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(dec))
+        .replace(DEC_ENTITY_RE, (_, dec) => String.fromCodePoint(Number(dec)))
+        .replace(HEX_ENTITY_RE, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+        .replace(NAMED_ENTITY_RE, (match, name) =>
+            Object.prototype.hasOwnProperty.call(NAMED_HTML_ENTITIES, name)
+                ? NAMED_HTML_ENTITIES[name]
+                : match
+        )
 }
 
 // Timer utilities
 export const formatTime = (seconds: number): string => {
-    return seconds.toString().padStart(2, '0')
+    return Math.max(0, seconds).toString().padStart(2, '0')
 }
 
 export const getTimerColor = (remainingSeconds: number, totalSeconds: number): string => {
-    const percentage = (remainingSeconds / totalSeconds) * 100
+    const safeTotal = Math.max(1, totalSeconds)
+    const percentage = (remainingSeconds / safeTotal) * 100
     if (percentage > 50) return 'text-gold'
     if (percentage > 25) return 'text-amber-500'
-    return 'text-burgundy-DEFAULT'
+    return 'text-burgundy'
 }
 
 // Score formatting
@@ -121,42 +301,14 @@ export const formatRoomCode = (code: string): string => {
 }
 
 export const parseRoomCode = (formatted: string): string => {
-    return formatted.replace(/[^A-Z0-9]/gi, '').toUpperCase()
-}
-
-// Answer feedback
-export const getAnswerFeedbackClass = (isCorrect: boolean): string => {
-    return isCorrect
-        ? 'bg-forest/20 border-forest text-forest animate-pulse-slow'
-        : 'bg-burgundy/20 border-burgundy text-burgundy animate-pulse-slow'
-}
-
-// Difficulty badge colors
-export const getDifficultyColor = (difficulty: string): string => {
-    switch (difficulty) {
-        case 'easy':
-            return 'bg-forest/20 text-forest border-forest/60'
-        case 'medium':
-            return 'bg-amber-500/20 text-amber-700 border-amber-500/60'
-        case 'hard':
-            return 'bg-burgundy/20 text-burgundy border-burgundy/60'
-        default:
-            return 'bg-gold/20 text-gold-dark border-gold/60'
-    }
+    return formatted.replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 6)
 }
 
 // Generate player avatar from initials
 export const getPlayerAvatar = (displayName: string): string => {
-    const initials = displayName
-        .split(' ')
-        .map(word => word[0])
-        .join('')
-        .toUpperCase()
-        .slice(0, 2)
-    return initials || displayName.slice(0, 2).toUpperCase()
-}
-
-// Calculate progress percentage
-export const calculateProgress = (current: number, total: number): number => {
-    return Math.round((current / total) * 100)
+    const cleaned = displayName.trim()
+    if (!cleaned) return '??'
+    const words = cleaned.split(/\s+/).filter(Boolean)
+    const initials = words.map((word) => word[0]).join('').toUpperCase().slice(0, 2)
+    return initials || cleaned.slice(0, 2).toUpperCase()
 }

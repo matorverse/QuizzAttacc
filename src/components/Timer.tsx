@@ -1,5 +1,6 @@
-import { useState, useEffect, memo } from 'react'
+import { useState, useEffect, useRef, memo } from 'react'
 import { getTimerColor, formatTime } from '../lib/gameLogic'
+import { playEmergencyTick } from '../lib/audio'
 
 interface TimerProps {
     duration: number
@@ -9,43 +10,63 @@ interface TimerProps {
 }
 
 function Timer({ duration, onTimeout, paused = false, startTime }: TimerProps) {
+    const safeDuration = Math.max(1, duration)
+    const onTimeoutRef = useRef(onTimeout)
+    onTimeoutRef.current = onTimeout
+
     const calcRemaining = () => {
-        if (!startTime) return duration
+        if (!startTime) return safeDuration
         const elapsedSeconds = (Date.now() - startTime) / 1000
-        return Math.max(0, Math.ceil(duration - elapsedSeconds))
+        return Math.max(0, Math.ceil(safeDuration - elapsedSeconds))
     }
 
     const [remaining, setRemaining] = useState<number>(calcRemaining)
+    const timedOutRef = useRef(false)
+    const lastTickedSecondRef = useRef<number | null>(null)
 
     useEffect(() => {
+        timedOutRef.current = false
+        lastTickedSecondRef.current = null
         setRemaining(calcRemaining())
-    }, [duration, startTime])
+    }, [safeDuration, startTime])
 
     useEffect(() => {
         if (paused) return
 
-        // Reduced poll frequency to 500ms (cuts React re-render overhead by 60%)
-        const interval = setInterval(() => {
+        const checkTick = () => {
             const currentRemaining = calcRemaining()
-            setRemaining(currentRemaining)
-            if (currentRemaining <= 0) {
-                clearInterval(interval)
-                onTimeout()
+            setRemaining((prev) => (prev === currentRemaining ? prev : currentRemaining))
+
+            if (
+                currentRemaining > 0 &&
+                currentRemaining <= 5 &&
+                lastTickedSecondRef.current !== currentRemaining
+            ) {
+                lastTickedSecondRef.current = currentRemaining
+                playEmergencyTick()
             }
-        }, 500)
+
+            if (currentRemaining <= 0 && !timedOutRef.current) {
+                timedOutRef.current = true
+                onTimeoutRef.current()
+            }
+        }
+
+        checkTick()
+        const interval = setInterval(checkTick, 250)
 
         return () => clearInterval(interval)
-    }, [paused, startTime, duration, onTimeout])
+    }, [paused, startTime, safeDuration])
 
-    const percentage = (remaining / duration) * 100
+    const percentage = (remaining / safeDuration) * 100
     const circumference = 2 * Math.PI * 54
     const strokeDashoffset = circumference - (percentage / 100) * circumference
 
-    const colorClass = getTimerColor(remaining, duration)
+    const colorClass = getTimerColor(remaining, safeDuration)
 
     return (
-        <div className="relative w-32 h-32 flex items-center justify-center">
-            <svg className="transform -rotate-90 w-32 h-32 drop-shadow-md">
+        <div className="relative w-28 h-28 sm:w-32 sm:h-32 flex items-center justify-center" aria-label={`${remaining} seconds remaining`}>
+            <svg className="transform -rotate-90 w-full h-full drop-shadow-md" viewBox="0 0 128 128">
                 <circle
                     cx="64"
                     cy="64"
@@ -64,12 +85,12 @@ function Timer({ duration, onTimeout, paused = false, startTime }: TimerProps) {
                     fill="none"
                     strokeDasharray={circumference}
                     strokeDashoffset={strokeDashoffset}
-                    className={`${colorClass} transition-all duration-500 ease-linear`}
+                    className={`${colorClass} transition-[stroke-dashoffset,color] duration-300 ease-linear`}
                     strokeLinecap="round"
                 />
             </svg>
             <div className="absolute inset-0 flex items-center justify-center">
-                <span className={`text-4xl font-serif font-bold ${colorClass} ${remaining <= 5 ? 'animate-pulse' : ''}`}>
+                <span className={`text-3xl sm:text-4xl font-serif font-bold tabular-nums ${colorClass} ${remaining <= 5 && remaining > 0 ? 'animate-pulse' : ''}`}>
                     {formatTime(remaining)}
                 </span>
             </div>

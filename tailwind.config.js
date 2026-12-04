@@ -38,22 +38,11 @@ export default {
                     light: '#FFEBEE',   // Light red parchment feedback
                     border: '#5C1710',
                 },
-                // Keep cyber palette aliases for compatibility
-                cyber: {
-                    dark: '#2A1A10',
-                    darker: '#1C120B',
-                    blue: '#D4AF37',
-                    purple: '#A855F7',
-                    pink: '#EC4899',
-                    green: '#2D6A37',
-                    red: '#8B261D',
-                },
             },
             fontFamily: {
                 serif: ['Cinzel', 'Georgia', 'serif'],
-                display: ['"Cinzel Decorative"', 'Cinzel', 'serif'],
                 body: ['Lora', 'Georgia', 'serif'],
-                sans: ['"Plus Jakarta Sans"', 'system-ui', 'sans-serif'],
+                sans: ['Lora', 'Georgia', 'serif'],
             },
             boxShadow: {
                 'wood-bevel': '0 4px 0 #2A1A10, inset 0 1px 0 rgba(255, 255, 255, 0.2)',
@@ -66,7 +55,6 @@ export default {
                 'slide-down': 'slideDown 0.3s ease-out',
                 'fade-in': 'fadeIn 0.2s ease-in',
                 'scale-in': 'scaleIn 0.2s ease-out',
-                'glow': 'glow 2s ease-in-out infinite',
             },
             keyframes: {
                 slideUp: {
@@ -84,10 +72,6 @@ export default {
                 scaleIn: {
                     '0%': { transform: 'scale(0.95)', opacity: '0' },
                     '100%': { transform: 'scale(1)', opacity: '1' },
-                },
-                glow: {
-                    '0%, 100%': { boxShadow: '0 0 15px rgba(212, 175, 55, 0.3)' },
-                    '50%': { boxShadow: '0 0 30px rgba(212, 175, 55, 0.6)' },
                 },
             },
         },

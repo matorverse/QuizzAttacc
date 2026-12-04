@@ -1,5 +1,5 @@
 // Local Tavern Duel Manager using BroadcastChannel & localStorage
-// Enables 1v1 duels across multiple browser tabs with zero server dependencies or when remote cloud is offline
+// Enables 1v1 duels across multiple browser tabs with zero server dependencies or offline fallback
 
 import { getOfflineQuestions, OfflineQuestion } from './offlineQuestions'
 
@@ -19,26 +19,107 @@ export interface LocalRoom {
     created_at: string
 }
 
+export interface LocalScoreEntry {
+    basePoints: number
+    timeBonus: number
+    streakMultiplier: number
+    totalPoints: number
+    currentStreak: number
+}
+
+export interface LocalAnswerEntry {
+    questionId: string
+    selectedAnswerIndex: number
+    isCorrect: boolean
+    timeTakenMs: number
+    submittedAt: string
+}
+
 export interface LocalMatch {
     id: string
     room_id: string
+    room_code: string
     player1_id: string
     player2_id?: string
     player1_name: string
     player2_name?: string
+    topic: string
+    difficulty: string
+    time_per_question: number
     status: 'waiting' | 'active' | 'finished' | 'abandoned'
     questions: OfflineQuestion[]
-    p1_scores: Record<string, any>
-    p2_scores: Record<string, any>
-    p1_answers: Record<string, any>
-    p2_answers: Record<string, any>
+    p1_scores: Record<string, LocalScoreEntry>
+    p2_scores: Record<string, LocalScoreEntry>
+    p1_answers: Record<string, LocalAnswerEntry>
+    p2_answers: Record<string, LocalAnswerEntry>
+    p1_streak: number
+    p2_streak: number
+    forfeited_by?: string
+    created_at: string
     started_at?: string
     finished_at?: string
 }
 
 const DUEL_CHANNEL_NAME = 'quizzattacc_duel_sync'
+const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+const LOCAL_TTL_MS = 2 * 60 * 60 * 1000
 
 let duelBroadcastChannel: BroadcastChannel | null = null
+
+function generateId(prefix: string): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return `${prefix}-${crypto.randomUUID()}`
+    }
+    return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
+}
+
+function generateRoomCode(): string {
+    const bytes = new Uint8Array(6)
+    if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+        crypto.getRandomValues(bytes)
+    } else {
+        for (let i = 0; i < 6; i++) {
+            bytes[i] = Math.floor(Math.random() * 256)
+        }
+    }
+    let code = ''
+    for (let i = 0; i < 6; i++) {
+        code += ROOM_CHARS.charAt(bytes[i] & 31)
+    }
+    return code
+}
+
+function pruneExpiredLocalDuels(): void {
+    if (typeof localStorage === 'undefined') return
+    try {
+        const cutoff = Date.now() - LOCAL_TTL_MS
+        const keysToRemove: string[] = []
+        for (let i = 0; i < localStorage.length; i++) {
+            const key = localStorage.key(i)
+            if (!key) continue
+            if (key.startsWith('quizzattacc_match_')) {
+                const raw = localStorage.getItem(key)
+                if (!raw) continue
+                try {
+                    const m = JSON.parse(raw) as Partial<LocalMatch>
+                    const createdTs = m.created_at ? new Date(m.created_at).getTime() : 0
+                    if (createdTs && createdTs < cutoff) {
+                        keysToRemove.push(key)
+                        if (m.room_code) {
+                            keysToRemove.push(`quizzattacc_room_${m.room_code}`)
+                            keysToRemove.push(`quizzattacc_room_to_match_${m.room_code}`)
+                        }
+                    }
+                } catch {
+                    keysToRemove.push(key)
+                }
+            }
+        }
+        keysToRemove.forEach((k) => localStorage.removeItem(k))
+    } catch {
+        // Ignore storage errors
+    }
+}
 
 export function getDuelChannel(): BroadcastChannel | null {
     if (typeof window === 'undefined' || typeof BroadcastChannel === 'undefined') return null
@@ -48,14 +129,17 @@ export function getDuelChannel(): BroadcastChannel | null {
     return duelBroadcastChannel
 }
 
-export function broadcastDuelEvent(matchId: string, event: string, payload: any) {
+export function broadcastDuelEvent(matchId: string, event: string, payload: unknown): void {
     const channel = getDuelChannel()
     if (channel) {
         channel.postMessage({ matchId, event, payload, timestamp: Date.now() })
     }
 }
 
-export function subscribeDuelEvents(matchId: string, callback: (event: string, payload: any) => void): () => void {
+export function subscribeDuelEvents(
+    matchId: string,
+    callback: (event: string, payload: any) => void
+): () => void {
     const channel = getDuelChannel()
     if (!channel) return () => {}
 
@@ -80,18 +164,26 @@ export function createLocalDuel(formData: {
     questionCount: number
     timePerQuestion: number
 }) {
-    const playerId = 'local-p1-' + Math.random().toString(36).substring(2, 9)
-    const roomId = 'room-' + Math.random().toString(36).substring(2, 9)
-    const matchId = 'match-' + Math.random().toString(36).substring(2, 9)
+    pruneExpiredLocalDuels()
 
-    // Generate unique 6-character room code
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-    let roomCode = ''
-    for (let i = 0; i < 6; i++) {
-        roomCode += chars.charAt(Math.floor(Math.random() * chars.length))
+    const cleanName = formData.displayName.trim()
+    if (cleanName.length < 2 || cleanName.length > 30) {
+        throw new Error('Display name must be 2-30 characters')
+    }
+
+    const playerId = generateId('local-p1')
+    const roomId = generateId('room')
+    const matchId = generateId('match')
+
+    let roomCode = generateRoomCode()
+    let guard = 0
+    while (localStorage.getItem(`quizzattacc_room_to_match_${roomCode}`) && guard < 10) {
+        roomCode = generateRoomCode()
+        guard++
     }
 
     const questions = getOfflineQuestions(formData.topic, formData.difficulty, formData.questionCount)
+    const nowIso = new Date().toISOString()
 
     const room: LocalRoom = {
         id: roomId,
@@ -101,20 +193,27 @@ export function createLocalDuel(formData: {
         difficulty: formData.difficulty,
         question_count: formData.questionCount,
         time_per_question: formData.timePerQuestion,
-        created_at: new Date().toISOString(),
+        created_at: nowIso,
     }
 
     const match: LocalMatch = {
         id: matchId,
         room_id: roomId,
+        room_code: roomCode,
         player1_id: playerId,
-        player1_name: formData.displayName,
+        player1_name: cleanName,
+        topic: formData.topic,
+        difficulty: formData.difficulty,
+        time_per_question: formData.timePerQuestion,
         status: 'waiting',
         questions,
         p1_scores: {},
         p2_scores: {},
         p1_answers: {},
         p2_answers: {},
+        p1_streak: 0,
+        p2_streak: 0,
+        created_at: nowIso,
     }
 
     localStorage.setItem(`quizzattacc_room_${roomCode}`, JSON.stringify(room))
@@ -135,8 +234,25 @@ export function createLocalDuel(formData: {
     }
 }
 
+export function cancelLocalWaitingRoom(matchId: string): void {
+    const match = getLocalMatch(matchId)
+    if (!match || match.status !== 'waiting') return
+    match.status = 'abandoned'
+    localStorage.setItem(`quizzattacc_match_${matchId}`, JSON.stringify(match))
+    if (match.room_code) {
+        localStorage.removeItem(`quizzattacc_room_to_match_${match.room_code}`)
+    }
+}
+
 // Local Room Joining
 export function joinLocalDuel(displayName: string, rawCode: string) {
+    pruneExpiredLocalDuels()
+
+    const cleanName = displayName.trim()
+    if (cleanName.length < 2 || cleanName.length > 30) {
+        throw new Error('Display name must be 2-30 characters')
+    }
+
     const cleanCode = rawCode.replace(/[^A-Z0-9]/gi, '').toUpperCase()
     const matchId = localStorage.getItem(`quizzattacc_room_to_match_${cleanCode}`)
 
@@ -149,26 +265,30 @@ export function joinLocalDuel(displayName: string, rawCode: string) {
         throw new Error('Match instance not found.')
     }
 
+    const roomStr = localStorage.getItem(`quizzattacc_room_${cleanCode}`)
+    const room: LocalRoom | null = roomStr ? JSON.parse(roomStr) : null
+
     const match: LocalMatch = JSON.parse(matchStr)
 
     if (match.status !== 'waiting') {
         throw new Error(`Cannot join: match is already ${match.status}.`)
     }
 
-    const playerId = 'local-p2-' + Math.random().toString(36).substring(2, 9)
+    const playerId = generateId('local-p2')
     match.player2_id = playerId
-    match.player2_name = displayName
+    match.player2_name = cleanName
     match.status = 'active'
     match.started_at = new Date().toISOString()
 
     localStorage.setItem(`quizzattacc_match_${matchId}`, JSON.stringify(match))
 
-    // Broadcast instant player joined notification to host tab
     broadcastDuelEvent(matchId, 'PLAYER_JOINED', {
         matchId,
         player2Id: playerId,
-        player2Name: displayName,
+        player2Name: cleanName,
     })
+
+    const timePerQuestion = match.time_per_question || room?.time_per_question || 15
 
     return {
         success: true,
@@ -179,20 +299,19 @@ export function joinLocalDuel(displayName: string, rawCode: string) {
             displayName: match.player1_name,
         },
         roomSettings: {
-            topic: match.questions[0]?.topic || 'General Knowledge',
-            difficulty: match.questions[0]?.difficulty || 'medium',
+            topic: match.topic || room?.topic || match.questions[0]?.topic || 'General Knowledge',
+            difficulty: match.difficulty || room?.difficulty || match.questions[0]?.difficulty || 'medium',
             questionCount: match.questions.length,
-            timePerQuestion: 15,
+            timePerQuestion,
         },
     }
 }
 
 // Retrieve local match questions (zero-knowledge: correct_answer_index stripped)
 export function getLocalPublicQuestions(matchId: string) {
-    const matchStr = localStorage.getItem(`quizzattacc_match_${matchId}`)
-    if (!matchStr) return []
+    const match = getLocalMatch(matchId)
+    if (!match) return []
 
-    const match: LocalMatch = JSON.parse(matchStr)
     return match.questions.map((q, index) => ({
         question_order: index + 1,
         question_id: q.id,
@@ -206,13 +325,48 @@ export function getLocalPublicQuestions(matchId: string) {
     }))
 }
 
-// Retrieve local match metadata
 export function getLocalMatch(matchId: string): LocalMatch | null {
-    const matchStr = localStorage.getItem(`quizzattacc_match_${matchId}`)
-    return matchStr ? JSON.parse(matchStr) : null
+    try {
+        const matchStr = localStorage.getItem(`quizzattacc_match_${matchId}`)
+        return matchStr ? (JSON.parse(matchStr) as LocalMatch) : null
+    } catch {
+        return null
+    }
 }
 
-// Local Answer Submission & Server-Authoritative Emulation
+// Restore complete local arena snapshot (fixes score/question reset on refresh)
+export function getLocalArenaSnapshot(matchId: string, playerId: string) {
+    const match = getLocalMatch(matchId)
+    if (!match) return null
+
+    const isPlayer1 = playerId === match.player1_id
+    const myScores = isPlayer1 ? match.p1_scores : match.p2_scores
+    const oppScores = isPlayer1 ? match.p2_scores : match.p1_scores
+    const myAnswers = isPlayer1 ? match.p1_answers : match.p2_answers
+    const oppAnswers = isPlayer1 ? match.p2_answers : match.p1_answers
+
+    const myScore = Object.values(myScores).reduce((sum, s) => sum + (s.totalPoints || 0), 0)
+    const opponentScore = Object.values(oppScores).reduce((sum, s) => sum + (s.totalPoints || 0), 0)
+    const myAnsweredCount = Object.keys(myAnswers).length
+    const oppAnsweredCount = Object.keys(oppAnswers).length
+
+    return {
+        status: match.status,
+        myName: isPlayer1 ? match.player1_name : match.player2_name || 'Guest',
+        opponentName: isPlayer1 ? match.player2_name || 'Opponent' : match.player1_name,
+        myScore,
+        opponentScore,
+        myStreak: isPlayer1 ? (match.p1_streak ?? 0) : (match.p2_streak ?? 0),
+        opponentStreak: isPlayer1 ? (match.p2_streak ?? 0) : (match.p1_streak ?? 0),
+        nextOrder: myAnsweredCount + 1,
+        opponentQuestionOrder: Math.min(oppAnsweredCount + 1, match.questions.length),
+        totalQuestions: match.questions.length,
+        timePerQuestion: match.time_per_question || 15,
+        questions: getLocalPublicQuestions(matchId),
+    }
+}
+
+// Local Answer Submission (Idempotent + uses configured time_per_question)
 export function submitLocalAnswer(params: {
     matchId: string
     playerId: string
@@ -220,10 +374,9 @@ export function submitLocalAnswer(params: {
     selectedAnswerIndex: number
     timeTakenMs: number
 }) {
-    const matchStr = localStorage.getItem(`quizzattacc_match_${params.matchId}`)
-    if (!matchStr) throw new Error('Match not found')
+    const match = getLocalMatch(params.matchId)
+    if (!match) throw new Error('Match not found')
 
-    const match: LocalMatch = JSON.parse(matchStr)
     const isPlayer1 = params.playerId === match.player1_id
     const isPlayer2 = params.playerId === match.player2_id
 
@@ -234,31 +387,42 @@ export function submitLocalAnswer(params: {
     const question = match.questions.find((q) => q.id === params.questionId)
     if (!question) throw new Error('Question not found')
 
-    const isCorrect = params.selectedAnswerIndex >= 0 && params.selectedAnswerIndex === question.correct_answer_index
+    const existingAnswers = isPlayer1 ? match.p1_answers : match.p2_answers
+    const existingScores = isPlayer1 ? match.p1_scores : match.p2_scores
 
-    // Scoring calculation
+    // Idempotency guard
+    if (existingAnswers[params.questionId]) {
+        const prevAns = existingAnswers[params.questionId]
+        const prevScore = existingScores[params.questionId]
+        return {
+            success: true,
+            alreadySubmitted: true,
+            isCorrect: prevAns.isCorrect,
+            correctAnswerIndex: question.correct_answer_index,
+            explanation: question.explanation,
+            score: prevScore,
+            matchComplete: match.status === 'finished',
+        }
+    }
+
+    const isCorrect =
+        params.selectedAnswerIndex >= 0 && params.selectedAnswerIndex === question.correct_answer_index
+
     let basePoints = 0
     let timeBonus = 0
     let streakMultiplier = 1.0
     let currentStreak = 0
 
-    const playerScores = isPlayer1 ? match.p1_scores : match.p2_scores
+    const timeLimitMs = Math.max(1, match.time_per_question || 15) * 1000
 
     if (isCorrect) {
         basePoints = 100
-        const timeLimitMs = 15000
         const clampedTime = Math.max(0, Math.min(params.timeTakenMs, timeLimitMs))
         const timeBonusRatio = Math.max(0, (timeLimitMs - clampedTime) / timeLimitMs)
         timeBonus = Math.round(timeBonusRatio * 50)
 
-        // Previous streak count
-        let lastStreak = 0
-        const scoreKeys = Object.keys(playerScores)
-        if (scoreKeys.length > 0) {
-            const lastScore = playerScores[scoreKeys[scoreKeys.length - 1]]
-            if (lastScore) lastStreak = lastScore.currentStreak || 0
-        }
-        currentStreak = lastStreak + 1
+        const prevStreak = isPlayer1 ? (match.p1_streak ?? 0) : (match.p2_streak ?? 0)
+        currentStreak = prevStreak + 1
 
         if (currentStreak === 1) streakMultiplier = 1.0
         else if (currentStreak === 2) streakMultiplier = 1.1
@@ -269,7 +433,7 @@ export function submitLocalAnswer(params: {
 
     const totalPoints = isCorrect ? Math.round((basePoints + timeBonus) * streakMultiplier) : 0
 
-    const scoreEntry = {
+    const scoreEntry: LocalScoreEntry = {
         basePoints,
         timeBonus,
         streakMultiplier,
@@ -277,23 +441,24 @@ export function submitLocalAnswer(params: {
         currentStreak,
     }
 
-    const answerEntry = {
+    const answerEntry: LocalAnswerEntry = {
         questionId: params.questionId,
         selectedAnswerIndex: params.selectedAnswerIndex,
         isCorrect,
-        timeTakenMs: params.timeTakenMs,
+        timeTakenMs: Math.min(Math.max(0, params.timeTakenMs), timeLimitMs),
         submittedAt: new Date().toISOString(),
     }
 
     if (isPlayer1) {
         match.p1_scores[params.questionId] = scoreEntry
         match.p1_answers[params.questionId] = answerEntry
+        match.p1_streak = currentStreak
     } else {
         match.p2_scores[params.questionId] = scoreEntry
         match.p2_answers[params.questionId] = answerEntry
+        match.p2_streak = currentStreak
     }
 
-    // Check if both players answered all questions
     const qCount = match.questions.length
     const p1Done = Object.keys(match.p1_answers).length >= qCount
     const p2Done = Object.keys(match.p2_answers).length >= qCount
@@ -307,10 +472,15 @@ export function submitLocalAnswer(params: {
 
     localStorage.setItem(`quizzattacc_match_${params.matchId}`, JSON.stringify(match))
 
-    // Broadcast score and answered event to opponent tab
+    const totalScore = Object.values(isPlayer1 ? match.p1_scores : match.p2_scores).reduce(
+        (sum, s) => sum + (s.totalPoints || 0),
+        0
+    )
+
     broadcastDuelEvent(params.matchId, 'SCORE_UPDATED', {
         playerId: params.playerId,
         totalPoints,
+        totalScore,
         currentStreak,
         questionId: params.questionId,
     })
@@ -330,15 +500,19 @@ export function submitLocalAnswer(params: {
 }
 
 // Forfeit local match
-export function forfeitLocalMatch(matchId: string, playerId: string) {
-    const matchStr = localStorage.getItem(`quizzattacc_match_${matchId}`)
-    if (!matchStr) return { success: false }
+export function forfeitLocalMatch(matchId: string, playerId: string, voluntary: boolean = false) {
+    const match = getLocalMatch(matchId)
+    if (!match) return { success: false, error: 'Match not found' }
+    if (match.status === 'finished') return { success: true, matchComplete: true }
 
-    const match: LocalMatch = JSON.parse(matchStr)
+    const isPlayer1 = playerId === match.player1_id
+    const opponentId = isPlayer1 ? match.player2_id : match.player1_id
+
     match.status = 'finished'
+    match.forfeited_by = voluntary ? playerId : opponentId
     match.finished_at = new Date().toISOString()
     localStorage.setItem(`quizzattacc_match_${matchId}`, JSON.stringify(match))
 
-    broadcastDuelEvent(matchId, 'MATCH_FINISHED', { matchId, forfeitedBy: playerId })
-    return { success: true }
+    broadcastDuelEvent(matchId, 'MATCH_FINISHED', { matchId, forfeitedBy: match.forfeited_by })
+    return { success: true, matchComplete: true }
 }

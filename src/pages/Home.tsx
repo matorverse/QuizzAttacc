@@ -1,5 +1,13 @@
 import { Link } from 'react-router-dom'
 
+const preloadCreate = () => {
+    void import('./CreateRoom')
+}
+
+const preloadJoin = () => {
+    void import('./JoinRoom')
+}
+
 export default function Home() {
     return (
         <div className="min-h-[100dvh] flex flex-col justify-center items-center py-6 px-4 sm:p-6 md:p-8">
@@ -23,7 +31,12 @@ export default function Home() {
                 {/* Action Cards */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6 mb-8 sm:mb-10">
                     {/* Create Room Card */}
-                    <Link to="/create" className="group">
+                    <Link
+                        to="/create"
+                        className="group"
+                        onMouseEnter={preloadCreate}
+                        onFocus={preloadCreate}
+                    >
                         <div className="wood-panel hover:border-gold hover:shadow-gold-glow transition-all duration-300 h-full flex flex-col items-center text-center p-5 sm:p-8 relative overflow-hidden">
                             <div className="absolute top-0 right-0 w-24 h-24 bg-gold/5 rounded-full blur-2xl pointer-events-none"></div>
                             <div className="w-12 h-12 sm:w-16 sm:h-16 bg-gradient-to-br from-gold-light to-gold border-2 border-gold-dark rounded-2xl flex items-center justify-center mb-3 sm:mb-5 text-wood-darker group-hover:scale-110 transition-transform shadow-md flex-shrink-0">
@@ -39,7 +52,12 @@ export default function Home() {
                     </Link>
 
                     {/* Join Room Card */}
-                    <Link to="/join" className="group">
+                    <Link
+                        to="/join"
+                        className="group"
+                        onMouseEnter={preloadJoin}
+                        onFocus={preloadJoin}
+                    >
                         <div className="wood-panel hover:border-gold hover:shadow-gold-glow transition-all duration-300 h-full flex flex-col items-center text-center p-5 sm:p-8 relative overflow-hidden">
                             <div className="absolute top-0 right-0 w-24 h-24 bg-gold/5 rounded-full blur-2xl pointer-events-none"></div>
                             <div className="w-12 h-12 sm:w-16 sm:h-16 bg-gradient-to-br from-wood-light to-wood-medium border-2 border-gold/60 rounded-2xl flex items-center justify-center mb-3 sm:mb-5 text-gold group-hover:scale-110 transition-transform shadow-md flex-shrink-0">

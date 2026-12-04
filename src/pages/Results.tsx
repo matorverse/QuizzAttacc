@@ -1,16 +1,23 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { supabase, MatchSummary, Player } from '../lib/supabase'
-import { getPersistentPlayerId } from '../lib/gameLogic'
-import { getLocalMatch } from '../lib/localDuel'
+import { supabase, MatchSummary, Player, MatchResultsPayload } from '../lib/supabase'
+import {
+    getMatchCredentials,
+    getPersistentPlayerId,
+    getPlayerAvatar,
+    saveRematchPreset,
+    clearRematchPreset,
+} from '../lib/gameLogic'
 
 export default function Results() {
     const { matchId } = useParams<{ matchId: string }>()
     const navigate = useNavigate()
     const [loading, setLoading] = useState(true)
+    const [error, setError] = useState<string | null>(null)
     const [summary, setSummary] = useState<MatchSummary | null>(null)
     const [player1, setPlayer1] = useState<Player | null>(null)
     const [player2, setPlayer2] = useState<Player | null>(null)
+    const [forfeitNote, setForfeitNote] = useState<string | null>(null)
     const [isWinner, setIsWinner] = useState(false)
 
     useEffect(() => {
@@ -18,244 +25,184 @@ export default function Results() {
             navigate('/')
             return
         }
-        loadResults()
-    }, [matchId])
 
-    const computeDynamicSummary = async (): Promise<MatchSummary | null> => {
-        try {
-            if (matchId?.startsWith('match-')) {
-                const lMatch = getLocalMatch(matchId)
-                if (lMatch) {
-                    let p1Score = 0, p2Score = 0, p1Correct = 0, p2Correct = 0, p1TimeSum = 0, p2TimeSum = 0
-                    Object.values(lMatch.p1_scores).forEach((s: any) => { p1Score += (s.totalPoints || 0) })
-                    Object.values(lMatch.p2_scores).forEach((s: any) => { p2Score += (s.totalPoints || 0) })
-                    Object.values(lMatch.p1_answers).forEach((a: any) => {
-                        if (a.isCorrect) p1Correct++
-                        p1TimeSum += (a.timeTakenMs || 0)
-                    })
-                    Object.values(lMatch.p2_answers).forEach((a: any) => {
-                        if (a.isCorrect) p2Correct++
-                        p2TimeSum += (a.timeTakenMs || 0)
-                    })
+        let cancelled = false
 
-                    const p1Total = Object.keys(lMatch.p1_answers).length
-                    const p2Total = Object.keys(lMatch.p2_answers).length
-                    const p1Avg = p1Total > 0 ? Math.round(p1TimeSum / p1Total) : 0
-                    const p2Avg = p2Total > 0 ? Math.round(p2TimeSum / p2Total) : 0
-                    const p1Acc = p1Total > 0 ? Math.round((p1Correct / p1Total) * 100) : 0
-                    const p2Acc = p2Total > 0 ? Math.round((p2Correct / p2Total) * 100) : 0
+        const computeLocalSummary = async (): Promise<MatchResultsPayload | null> => {
+            const { getLocalMatch } = await import('../lib/localDuel')
+            const lMatch = getLocalMatch(matchId)
+            if (!lMatch) return null
 
-                    let winnerId: string | undefined = undefined
-                    if (p1Score > p2Score) winnerId = lMatch.player1_id
-                    else if (p2Score > p1Score) winnerId = lMatch.player2_id
-                    else if (p1Avg < p2Avg && p1Avg > 0) winnerId = lMatch.player1_id
-                    else if (p2Avg < p1Avg && p2Avg > 0) winnerId = lMatch.player2_id
+            let p1Score = 0
+            let p2Score = 0
+            let p1Correct = 0
+            let p2Correct = 0
+            let p1TimeSum = 0
+            let p2TimeSum = 0
 
-                    setPlayer1({ id: lMatch.player1_id, display_name: lMatch.player1_name, created_at: '', updated_at: '' })
-                    setPlayer2({ id: lMatch.player2_id || '', display_name: lMatch.player2_name || 'Guest', created_at: '', updated_at: '' })
-
-                    sessionStorage.setItem('quizexe_rematch_preset', JSON.stringify({
-                        topic: lMatch.questions[0]?.topic || 'General Knowledge',
-                        difficulty: lMatch.questions[0]?.difficulty || 'medium',
-                        questionCount: lMatch.questions.length,
-                        timePerQuestion: 15,
-                    }))
-
-                    return {
-                        id: `local-${matchId}`,
-                        match_id: matchId,
-                        winner_id: winnerId,
-                        player1_id: lMatch.player1_id,
-                        player2_id: lMatch.player2_id || '',
-                        player1_score: p1Score,
-                        player2_score: p2Score,
-                        player1_accuracy: p1Acc,
-                        player2_accuracy: p2Acc,
-                        player1_avg_time_ms: p1Avg,
-                        player2_avg_time_ms: p2Avg,
-                        total_duration_seconds: 35,
-                        created_at: new Date().toISOString(),
-                    }
-                }
-            }
-
-            const { data: matchData } = await supabase
-                .from('matches')
-                .select('*, rooms(*)')
-                .eq('id', matchId!)
-                .single()
-
-            if (!matchData) return null
-
-            const p1Id = matchData.player1_id
-            const p2Id = matchData.player2_id || ''
-
-            const { data: scores } = await supabase
-                .from('match_scores')
-                .select('*')
-                .eq('match_id', matchId!)
-
-            const { data: answers } = await supabase
-                .from('player_answers')
-                .select('*')
-                .eq('match_id', matchId!)
-
-            let p1Score = 0, p2Score = 0
-            let p1Correct = 0, p2Correct = 0
-            let p1Total = 0, p2Total = 0
-            let p1TimeSum = 0, p2TimeSum = 0
-
-            ;(scores || []).forEach((s) => {
-                if (s.player_id === p1Id) p1Score += s.total_points
-                else if (s.player_id === p2Id) p2Score += s.total_points
+            Object.values(lMatch.p1_scores).forEach((s) => {
+                p1Score += s.totalPoints || 0
+            })
+            Object.values(lMatch.p2_scores).forEach((s) => {
+                p2Score += s.totalPoints || 0
+            })
+            Object.values(lMatch.p1_answers).forEach((a) => {
+                if (a.isCorrect) p1Correct++
+                p1TimeSum += a.timeTakenMs || 0
+            })
+            Object.values(lMatch.p2_answers).forEach((a) => {
+                if (a.isCorrect) p2Correct++
+                p2TimeSum += a.timeTakenMs || 0
             })
 
-            ;(answers || []).forEach((a) => {
-                if (a.player_id === p1Id) {
-                    p1Total++
-                    p1TimeSum += a.time_taken_ms
-                    if (a.is_correct) p1Correct++
-                } else if (a.player_id === p2Id) {
-                    p2Total++
-                    p2TimeSum += a.time_taken_ms
-                    if (a.is_correct) p2Correct++
-                }
-            })
-
-            const p1AvgTime = p1Total > 0 ? Math.round(p1TimeSum / p1Total) : 0
-            const p2AvgTime = p2Total > 0 ? Math.round(p2TimeSum / p2Total) : 0
+            const p1Total = Object.keys(lMatch.p1_answers).length
+            const p2Total = Object.keys(lMatch.p2_answers).length
+            const p1Avg = p1Total > 0 ? Math.round(p1TimeSum / p1Total) : 0
+            const p2Avg = p2Total > 0 ? Math.round(p2TimeSum / p2Total) : 0
             const p1Acc = p1Total > 0 ? Math.round((p1Correct / p1Total) * 100) : 0
             const p2Acc = p2Total > 0 ? Math.round((p2Correct / p2Total) * 100) : 0
 
-            let winnerId: string | undefined = undefined
-            if (p1Score > p2Score) winnerId = p1Id
-            else if (p2Score > p1Score) winnerId = p2Id
-            else if (p1AvgTime < p2AvgTime && p1AvgTime > 0) winnerId = p1Id
-            else if (p2AvgTime < p1AvgTime && p2AvgTime > 0) winnerId = p2Id
-
-            const startTime = matchData.started_at ? new Date(matchData.started_at).getTime() : Date.now()
-            const finishTime = matchData.finished_at ? new Date(matchData.finished_at).getTime() : Date.now()
-            const duration = Math.max(1, Math.round((finishTime - startTime) / 1000))
-
-            // Save rematch preset from room settings
-            if (matchData.rooms) {
-                sessionStorage.setItem('quizexe_rematch_preset', JSON.stringify({
-                    topic: matchData.rooms.topic,
-                    difficulty: matchData.rooms.difficulty,
-                    questionCount: matchData.rooms.question_count,
-                    timePerQuestion: matchData.rooms.time_per_question,
-                }))
+            let winnerId: string | undefined
+            if (lMatch.forfeited_by) {
+                winnerId = lMatch.forfeited_by === lMatch.player1_id ? lMatch.player2_id : lMatch.player1_id
+            } else if (p1Score > p2Score) {
+                winnerId = lMatch.player1_id
+            } else if (p2Score > p1Score) {
+                winnerId = lMatch.player2_id
+            } else if (p1Total > 0 && p2Total > 0 && p1Avg < p2Avg) {
+                winnerId = lMatch.player1_id
+            } else if (p1Total > 0 && p2Total > 0 && p2Avg < p1Avg) {
+                winnerId = lMatch.player2_id
             }
+
+            const startTs = lMatch.started_at
+                ? new Date(lMatch.started_at).getTime()
+                : new Date(lMatch.created_at).getTime()
+            const finishTs = lMatch.finished_at ? new Date(lMatch.finished_at).getTime() : Date.now()
+            const duration = Math.max(1, Math.round((finishTs - startTs) / 1000))
 
             return {
-                id: `dynamic-${matchId}`,
-                match_id: matchId!,
-                winner_id: winnerId,
-                player1_id: p1Id,
-                player2_id: p2Id || p1Id,
-                player1_score: p1Score,
-                player2_score: p2Score,
-                player1_accuracy: p1Acc,
-                player2_accuracy: p2Acc,
-                player1_avg_time_ms: p1AvgTime,
-                player2_avg_time_ms: p2AvgTime,
-                total_duration_seconds: duration,
-                created_at: new Date().toISOString(),
+                success: true,
+                summary: {
+                    id: `local-${matchId}`,
+                    match_id: matchId,
+                    winner_id: winnerId,
+                    player1_id: lMatch.player1_id,
+                    player2_id: lMatch.player2_id,
+                    player1_score: p1Score,
+                    player2_score: p2Score,
+                    player1_accuracy: p1Acc,
+                    player2_accuracy: p2Acc,
+                    player1_avg_time_ms: p1Avg,
+                    player2_avg_time_ms: p2Avg,
+                    total_duration_seconds: duration,
+                    created_at: lMatch.finished_at || new Date().toISOString(),
+                },
+                player1: { id: lMatch.player1_id, display_name: lMatch.player1_name },
+                player2: lMatch.player2_id
+                    ? { id: lMatch.player2_id, display_name: lMatch.player2_name || 'Guest' }
+                    : null,
+                roomSettings: {
+                    topic: lMatch.topic || lMatch.questions[0]?.topic || 'General Knowledge',
+                    difficulty: (lMatch.difficulty || lMatch.questions[0]?.difficulty || 'medium') as 'easy' | 'medium' | 'hard',
+                    questionCount: lMatch.questions.length,
+                    timePerQuestion: lMatch.time_per_question || 15,
+                },
+                forfeitedBy: lMatch.forfeited_by ?? null,
+                matchStatus: lMatch.status,
             }
-        } catch (e) {
-            console.error('Failed to compute dynamic summary fallback:', e)
-            return null
         }
-    }
 
-    const loadResults = async () => {
-        try {
-            let summaryData: MatchSummary | null = null
+        const loadResults = async () => {
+            try {
+                let payload: MatchResultsPayload | null = null
 
-            if (matchId?.startsWith('match-')) {
-                summaryData = await computeDynamicSummary()
-            } else {
-                // Try loading pre-generated match summary
-                const { data, error: summaryError } = await supabase
-                    .from('match_summaries')
-                    .select('*')
-                    .eq('match_id', matchId!)
-                    .single()
-
-                if (!summaryError && data) {
-                    summaryData = data
+                if (matchId.startsWith('match-')) {
+                    payload = await computeLocalSummary()
                 } else {
-                    summaryData = await computeDynamicSummary()
-                }
-
-                if (!summaryData) {
-                    // Short wait retry if DB trigger was slightly delayed
-                    await new Promise((resolve) => setTimeout(resolve, 800))
-                    const { data: retryData } = await supabase
-                        .from('match_summaries')
-                        .select('*')
-                        .eq('match_id', matchId!)
-                        .single()
-                    if (retryData) {
-                        summaryData = retryData
-                    } else {
-                        summaryData = await computeDynamicSummary()
-                    }
-                }
-            }
-
-            if (summaryData) {
-                setSummary(summaryData)
-
-                const playerIds = [summaryData.player1_id, summaryData.player2_id].filter(Boolean)
-                if (playerIds.length > 0 && !matchId?.startsWith('match-')) {
-                    const { data: players } = await supabase
-                        .from('players')
-                        .select('*')
-                        .in('id', playerIds)
-
-                    if (players) {
-                        const p1 = players.find((p) => p.id === summaryData.player1_id)
-                        const p2 = players.find((p) => p.id === summaryData.player2_id)
-                        setPlayer1(p1 || null)
-                        setPlayer2(p2 || null)
+                    const { data, error: rpcErr } = await supabase.rpc('get_match_results', {
+                        p_match_id: matchId,
+                    })
+                    if (!rpcErr && data?.success) {
+                        payload = data as MatchResultsPayload
+                    } else if (data && !data.success) {
+                        setError(data.error || 'Match ledger not found.')
+                    } else if (rpcErr) {
+                        setError(rpcErr.message || 'Unable to load match results.')
                     }
                 }
 
-                // Check winner status using persistent player identity
-                const persistentId = getPersistentPlayerId()
-                let myId = persistentId
+                if (cancelled) return
 
-                const savedStateStr = localStorage.getItem('quizexe_game_state')
-                if (savedStateStr) {
-                    try {
-                        const state = JSON.parse(savedStateStr)
-                        if (state.playerId) myId = state.playerId
-                    } catch {}
+                if (!payload || !payload.summary) {
+                    setError((prev) => prev || 'Match ledger not found or has expired.')
+                    return
                 }
 
-                if (myId && summaryData.winner_id) {
-                    const won = summaryData.winner_id === myId
+                if (payload.matchStatus === 'abandoned') {
+                    setError('This duel was abandoned before completion.')
+                    return
+                }
+
+                setSummary(payload.summary)
+                setPlayer1(payload.player1 || null)
+                setPlayer2(payload.player2 || null)
+
+                if (payload.roomSettings) {
+                    saveRematchPreset(payload.roomSettings)
+                }
+
+                if (payload.forfeitedBy) {
+                    const forfeiterName =
+                        payload.forfeitedBy === payload.player1?.id
+                            ? payload.player1?.display_name
+                            : payload.player2?.display_name
+                    setForfeitNote(
+                        payload.forfeitReason === 'opponent_timeout'
+                            ? `${forfeiterName || 'Opponent'} timed out after the grace period.`
+                            : `${forfeiterName || 'A challenger'} conceded the duel.`
+                    )
+                }
+
+                const matchCreds = getMatchCredentials(matchId)
+                const myId = matchCreds?.playerId || getPersistentPlayerId()
+
+                if (myId && payload.summary.winner_id) {
+                    const won = payload.summary.winner_id === myId
                     setIsWinner(won)
                     if (won) {
                         import('../lib/audio').then((m) => m.playVictory()).catch(() => {})
                     }
                 }
+            } catch (err: any) {
+                if (!cancelled) {
+                    setError(err?.message || 'Error loading victory ledger.')
+                }
+            } finally {
+                if (!cancelled) {
+                    setLoading(false)
+                }
             }
-        } catch (error) {
-            console.error('Error loading results:', error)
-        } finally {
-            setLoading(false)
         }
-    }
 
-    const handleRematch = () => {
+        void loadResults()
+        return () => {
+            cancelled = true
+        }
+    }, [matchId, navigate])
+
+    const handleInstantRematch = () => {
         navigate('/create')
     }
 
-    if (loading || !summary) {
+    const handleHostNewTable = () => {
+        clearRematchPreset()
+        navigate('/create')
+    }
+
+    if (loading) {
         return (
-            <div className="min-h-screen flex items-center justify-center">
+            <div className="min-h-[100dvh] flex items-center justify-center p-4">
                 <div className="text-center">
                     <div className="w-14 h-14 border-4 border-gold border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
                     <p className="font-serif text-parchment-muted">Calculating victory scrolls...</p>
@@ -264,10 +211,35 @@ export default function Results() {
         )
     }
 
+    if (error || !summary) {
+        return (
+            <div className="min-h-[100dvh] flex items-center justify-center p-4">
+                <div className="card-parchment max-w-md w-full text-center space-y-5">
+                    <div className="text-5xl">📜</div>
+                    <h1 className="text-2xl font-serif font-bold text-burgundy">Ledger Unavailable</h1>
+                    <p className="text-sm font-body text-parchment-muted">
+                        {error || 'We could not find results for this duel.'}
+                    </p>
+                    <button
+                        type="button"
+                        onClick={() => navigate('/')}
+                        className="btn-primary w-full"
+                    >
+                        Return to Tavern Hall
+                    </button>
+                </div>
+            </div>
+        )
+    }
+
     const isTie = !summary.winner_id
+    const p1Name = player1?.display_name || 'Host'
+    const p2Name = player2?.display_name || 'Waiting Guest'
+    const p1Acc = Number(summary.player1_accuracy || 0)
+    const p2Acc = Number(summary.player2_accuracy || 0)
 
     return (
-        <div className="min-h-screen p-4 md:p-8">
+        <div className="min-h-[100dvh] p-4 md:p-8">
             <div className="max-w-4xl mx-auto">
                 {/* Winner Announcement */}
                 <div className="text-center mb-10 animate-scale-in">
@@ -296,6 +268,11 @@ export default function Results() {
                             <p className="text-lg font-serif text-parchment-dark">A well-fought battle. Victory awaits next time!</p>
                         </>
                     )}
+                    {forfeitNote && (
+                        <div className="mt-3 inline-block px-4 py-1.5 rounded-full bg-wood-dark border border-gold/30 text-xs font-serif text-gold-light">
+                            ⚖️ {forfeitNote}
+                        </div>
+                    )}
                 </div>
 
                 {/* Score Comparison */}
@@ -304,31 +281,31 @@ export default function Results() {
                     <div className={`card-parchment ${summary.winner_id === summary.player1_id ? 'border-2 border-gold ring-2 ring-gold/40' : ''}`}>
                         <div className="text-center">
                             <div className="w-16 h-16 bg-wood-medium text-gold border-2 border-gold/50 rounded-full flex items-center justify-center text-2xl font-serif font-bold mx-auto mb-3 shadow-md">
-                                {player1?.display_name ? player1.display_name.slice(0, 2).toUpperCase() : 'P1'}
+                                {getPlayerAvatar(p1Name)}
                             </div>
-                            <h3 className="text-xl font-serif font-bold mb-1 text-parchment-text">{player1?.display_name || 'Host'}</h3>
+                            <h3 className="text-xl font-serif font-bold mb-1 text-parchment-text">{p1Name}</h3>
                             <div className="text-4xl font-serif font-bold text-wood-dark mb-4">
                                 {summary.player1_score.toLocaleString()}
                             </div>
                             <div className="space-y-1.5 text-xs font-serif text-parchment-muted border-t border-parchment-border pt-3">
-                                <div>Accuracy: <span className="text-parchment-text font-bold">{summary.player1_accuracy.toFixed(1)}%</span></div>
+                                <div>Accuracy: <span className="text-parchment-text font-bold">{p1Acc.toFixed(1)}%</span></div>
                                 <div>Average Response: <span className="text-parchment-text font-bold">{(summary.player1_avg_time_ms / 1000).toFixed(1)}s</span></div>
                             </div>
                         </div>
                     </div>
 
                     {/* Player 2 */}
-                    <div className={`card-parchment ${summary.winner_id === summary.player2_id ? 'border-2 border-gold ring-2 ring-gold/40' : ''}`}>
+                    <div className={`card-parchment ${summary.player2_id && summary.winner_id === summary.player2_id ? 'border-2 border-gold ring-2 ring-gold/40' : ''}`}>
                         <div className="text-center">
                             <div className="w-16 h-16 bg-wood-medium text-gold border-2 border-gold/50 rounded-full flex items-center justify-center text-2xl font-serif font-bold mx-auto mb-3 shadow-md">
-                                {player2?.display_name ? player2.display_name.slice(0, 2).toUpperCase() : 'P2'}
+                                {player2 ? getPlayerAvatar(p2Name) : '—'}
                             </div>
-                            <h3 className="text-xl font-serif font-bold mb-1 text-parchment-text">{player2?.display_name || 'Guest'}</h3>
+                            <h3 className="text-xl font-serif font-bold mb-1 text-parchment-text">{p2Name}</h3>
                             <div className="text-4xl font-serif font-bold text-wood-dark mb-4">
                                 {summary.player2_score.toLocaleString()}
                             </div>
                             <div className="space-y-1.5 text-xs font-serif text-parchment-muted border-t border-parchment-border pt-3">
-                                <div>Accuracy: <span className="text-parchment-text font-bold">{summary.player2_accuracy.toFixed(1)}%</span></div>
+                                <div>Accuracy: <span className="text-parchment-text font-bold">{p2Acc.toFixed(1)}%</span></div>
                                 <div>Average Response: <span className="text-parchment-text font-bold">{(summary.player2_avg_time_ms / 1000).toFixed(1)}s</span></div>
                             </div>
                         </div>
@@ -349,13 +326,13 @@ export default function Results() {
                         </div>
                         <div>
                             <div className="text-2xl md:text-3xl font-bold text-gold mb-1">
-                                {summary.player1_score + summary.player2_score}
+                                {(summary.player1_score + summary.player2_score).toLocaleString()}
                             </div>
                             <div className="text-xs text-parchment-muted">Total Points</div>
                         </div>
                         <div>
                             <div className="text-2xl md:text-3xl font-bold text-gold-light mb-1">
-                                {Math.abs(summary.player1_score - summary.player2_score)}
+                                {Math.abs(summary.player1_score - summary.player2_score).toLocaleString()}
                             </div>
                             <div className="text-xs text-parchment-muted">Point Differential</div>
                         </div>
@@ -365,19 +342,22 @@ export default function Results() {
                 {/* Actions */}
                 <div className="flex flex-col sm:flex-row gap-4 justify-center">
                     <button
+                        type="button"
                         id="instant-rematch-btn"
-                        onClick={handleRematch}
+                        onClick={handleInstantRematch}
                         className="btn-primary flex items-center justify-center gap-2"
                     >
                         ⚡ Instant Rematch
                     </button>
                     <button
-                        onClick={() => navigate('/create')}
+                        type="button"
+                        onClick={handleHostNewTable}
                         className="btn-secondary flex items-center justify-center gap-2"
                     >
                         🔄 Host New Table
                     </button>
                     <button
+                        type="button"
                         id="return-hall-btn"
                         onClick={() => navigate('/')}
                         className="btn-secondary flex items-center justify-center gap-2"

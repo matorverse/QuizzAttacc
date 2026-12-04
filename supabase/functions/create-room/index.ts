@@ -6,23 +6,45 @@ const corsHeaders = {
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 }
 
+const ALLOWED_TOPICS = new Set([
+  'General Knowledge',
+  'Science',
+  'History',
+  'Pop Culture',
+  'Sports',
+])
+
 serve(async (req) => {
-  // Handle CORS preflight
   if (req.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders })
   }
 
   try {
-    const supabaseClient = createClient(
-      Deno.env.get('SUPABASE_URL') ?? '',
-      Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? Deno.env.get('SUPABASE_ANON_KEY') ?? '',
-    )
+    const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? ''
+    const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? ''
+    const authHeader = req.headers.get('Authorization')
 
-    const { displayName, topic, difficulty, questionCount, timePerQuestion } = await req.json()
+    const supabaseClient = createClient(supabaseUrl, supabaseAnonKey, {
+      global: {
+        headers: authHeader ? { Authorization: authHeader } : {},
+      },
+    })
 
-    // Validate inputs
-    if (!displayName || displayName.length < 2 || displayName.length > 30) {
+    const body = await req.json()
+    const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : ''
+    const topic = body.topic
+    const difficulty = body.difficulty
+    const questionCount = Number(body.questionCount)
+    const timePerQuestion = Number(body.timePerQuestion)
+    const playerId = body.playerId ?? null
+    const playerSecret = body.playerSecret ?? null
+
+    if (displayName.length < 2 || displayName.length > 30) {
       throw new Error('Display name must be 2-30 characters')
+    }
+
+    if (!ALLOWED_TOPICS.has(topic)) {
+      throw new Error('Invalid trivia topic')
     }
 
     if (!['easy', 'medium', 'hard'].includes(difficulty)) {
@@ -37,141 +59,30 @@ serve(async (req) => {
       throw new Error('Time per question must be 10, 15, 20, or 30 seconds')
     }
 
-    // Resolve Auth User from request Authorization Bearer header
-    const authHeader = req.headers.get('Authorization')
-    let user = null
-    if (authHeader && authHeader.startsWith('Bearer ')) {
-      const token = authHeader.replace('Bearer ', '').trim()
-      if (token) {
-        const { data: userData } = await supabaseClient.auth.getUser(token)
-        user = userData?.user || null
-      }
+    const { data, error } = await supabaseClient.rpc('create_room_and_match', {
+      p_display_name: displayName,
+      p_topic: topic,
+      p_difficulty: difficulty,
+      p_question_count: questionCount,
+      p_time_per_question: timePerQuestion,
+      p_player_id: playerId,
+      p_player_secret: playerSecret,
+    })
+
+    if (error) throw error
+    if (!data?.success) {
+      throw new Error(data?.error || 'Failed to create room')
     }
 
-    let playerId: string
-
-    if (user) {
-      const { data: existingPlayer } = await supabaseClient
-        .from('players')
-        .select('id')
-        .eq('auth_id', user.id)
-        .maybeSingle()
-
-      if (existingPlayer) {
-        playerId = existingPlayer.id
-        await supabaseClient
-          .from('players')
-          .update({ display_name: displayName })
-          .eq('id', playerId)
-      } else {
-        const { data: newPlayer, error: playerError } = await supabaseClient
-          .from('players')
-          .insert({ display_name: displayName, auth_id: user.id })
-          .select('id')
-          .single()
-
-        if (playerError) throw playerError
-        playerId = newPlayer.id
-      }
-    } else {
-      const { data: newPlayer, error: playerError } = await supabaseClient
-        .from('players')
-        .insert({ display_name: displayName })
-        .select('id')
-        .single()
-
-      if (playerError) throw playerError
-      playerId = newPlayer.id
-    }
-
-    // Rate limiting: Check if player created too many rooms recently
-    const oneHourAgo = new Date(Date.now() - 60 * 60 * 1000).toISOString()
-    const { data: recentRooms, error: rateLimitError } = await supabaseClient
-      .from('rooms')
-      .select('id')
-      .eq('host_id', playerId)
-      .gte('created_at', oneHourAgo)
-
-    if (rateLimitError) throw rateLimitError
-
-    if (recentRooms && recentRooms.length >= 10) {
-      throw new Error('Rate limit exceeded: Maximum 10 rooms hosted per hour')
-    }
-
-    // Generate unique 6-character room code
-    let roomCode = ''
-    let codeExists = true
-    let attempts = 0
-    const maxAttempts = 10
-
-    while (codeExists && attempts < maxAttempts) {
-      roomCode = generateRoomCode()
-      const { data: existingRoom } = await supabaseClient
-        .from('rooms')
-        .select('id')
-        .eq('code', roomCode)
-        .maybeSingle()
-
-      codeExists = !!existingRoom
-      attempts++
-    }
-
-    if (codeExists || !roomCode) {
-      throw new Error('Failed to generate unique room code')
-    }
-
-    // Create room
-    const { data: room, error: roomError } = await supabaseClient
-      .from('rooms')
-      .insert({
-        code: roomCode,
-        host_id: playerId,
-        topic,
-        difficulty,
-        question_count: questionCount,
-        time_per_question: timePerQuestion,
-      })
-      .select('*')
-      .single()
-
-    if (roomError) throw roomError
-
-    // Create match with status 'waiting'
-    const { data: match, error: matchError } = await supabaseClient
-      .from('matches')
-      .insert({
-        room_id: room.id,
-        player1_id: playerId,
-        status: 'waiting',
-      })
-      .select('*')
-      .single()
-
-    if (matchError) throw matchError
-
-    return new Response(
-      JSON.stringify({
-        success: true,
-        roomCode: room.code,
-        matchId: match.id,
-        playerId,
-        roomSettings: {
-          topic,
-          difficulty,
-          questionCount,
-          timePerQuestion,
-        },
-      }),
-      {
-        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-        status: 200,
-      }
-    )
+    return new Response(JSON.stringify(data), {
+      headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+      status: 200,
+    })
   } catch (error: any) {
     return new Response(
       JSON.stringify({
         success: false,
-        error: error.message,
+        error: error.message || 'Failed to create room',
       }),
       {
         headers: { ...corsHeaders, 'Content-Type': 'application/json' },
@@ -180,12 +91,3 @@ serve(async (req) => {
     )
   }
 })
-
-function generateRoomCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-  let code = ''
-  for (let i = 0; i < 6; i++) {
-    code += chars.charAt(Math.floor(Math.random() * chars.length))
-  }
-  return code
-}

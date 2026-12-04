@@ -1,20 +1,25 @@
 // Web Audio API Synthesizer module for QuizzAttacc tavern sound cues
-// Implements leak-free oscillator node recycling and robust browser audio unlock
+// Implements leak-free oscillator node cleanup, shared tone synthesis, and browser audio unlock
 
 let audioCtx: AudioContext | null = null
 
 function getAudioContext(): AudioContext | null {
     if (typeof window === 'undefined') return null
-    if (!audioCtx) {
-        const AudioContextClass = window.AudioContext || (window as any).webkitAudioContext
-        if (AudioContextClass) {
-            audioCtx = new AudioContextClass()
+    try {
+        if (!audioCtx) {
+            const AudioContextClass =
+                window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext
+            if (AudioContextClass) {
+                audioCtx = new AudioContextClass()
+            }
         }
+        if (audioCtx && audioCtx.state === 'suspended') {
+            audioCtx.resume().catch(() => {})
+        }
+        return audioCtx
+    } catch {
+        return null
     }
-    if (audioCtx && audioCtx.state === 'suspended') {
-        audioCtx.resume().catch(() => {})
-    }
-    return audioCtx
 }
 
 // User gesture unlock listener
@@ -32,230 +37,145 @@ if (typeof window !== 'undefined') {
     window.addEventListener('touchstart', unlockAudio, { passive: true })
 }
 
-let muted = typeof localStorage !== 'undefined' ? localStorage.getItem('quizexe_muted') === 'true' : false
+let muted = (() => {
+    try {
+        return typeof localStorage !== 'undefined' && localStorage.getItem('quizexe_muted') === 'true'
+    } catch {
+        return false
+    }
+})()
 
 export const isAudioMuted = (): boolean => muted
 
 export const toggleAudioMute = (): boolean => {
     muted = !muted
-    if (typeof localStorage !== 'undefined') {
-        localStorage.setItem('quizexe_muted', String(muted))
+    try {
+        if (typeof localStorage !== 'undefined') {
+            localStorage.setItem('quizexe_muted', String(muted))
+        }
+    } catch {
+        // Ignore storage errors
     }
     return muted
 }
 
-export const playClick = () => {
-    if (muted) return
-    const ctx = getAudioContext()
-    if (!ctx) return
-
-    try {
-        const osc = ctx.createOscillator()
-        const gain = ctx.createGain()
-        osc.type = 'triangle'
-        osc.frequency.setValueAtTime(320, ctx.currentTime)
-        osc.frequency.exponentialRampToValueAtTime(120, ctx.currentTime + 0.05)
-
-        gain.gain.setValueAtTime(0.15, ctx.currentTime)
-        gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.05)
-
-        osc.connect(gain)
-        gain.connect(ctx.destination)
-
-        osc.onended = () => {
-            try {
-                osc.disconnect()
-                gain.disconnect()
-            } catch {}
-        }
-
-        osc.start()
-        osc.stop(ctx.currentTime + 0.05)
-    } catch {
-        // Audio playback fallback
-    }
+interface ToneStep {
+    freq: number
+    endFreq?: number
+    delay?: number
+    duration: number
+    peakGain: number
+    attack?: number
+    type?: OscillatorType
 }
 
-export const playCorrect = () => {
+function playNotes(steps: ToneStep[]): void {
     if (muted) return
     const ctx = getAudioContext()
     if (!ctx) return
 
-    try {
-        const now = ctx.currentTime
-        const notes = [523.25, 659.25, 783.99] // C5, E5, G5 major triad
+    const schedule = () => {
+        try {
+            const now = ctx.currentTime
+            for (const step of steps) {
+                const startAt = now + (step.delay ?? 0)
+                const stopAt = startAt + step.duration
+                const osc = ctx.createOscillator()
+                const gain = ctx.createGain()
 
-        notes.forEach((freq, i) => {
-            const osc = ctx.createOscillator()
-            const gain = ctx.createGain()
-            osc.type = 'sine'
-            osc.frequency.setValueAtTime(freq, now + i * 0.08)
+                osc.type = step.type ?? 'sine'
+                osc.frequency.setValueAtTime(step.freq, startAt)
+                if (step.endFreq !== undefined) {
+                    osc.frequency.exponentialRampToValueAtTime(Math.max(1, step.endFreq), stopAt)
+                }
 
-            gain.gain.setValueAtTime(0, now + i * 0.08)
-            gain.gain.linearRampToValueAtTime(0.2, now + i * 0.08 + 0.02)
-            gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.08 + 0.4)
+                if (step.attack && step.attack > 0) {
+                    gain.gain.setValueAtTime(0.0001, startAt)
+                    gain.gain.linearRampToValueAtTime(step.peakGain, startAt + step.attack)
+                } else {
+                    gain.gain.setValueAtTime(step.peakGain, startAt)
+                }
+                gain.gain.exponentialRampToValueAtTime(0.001, stopAt)
 
-            osc.connect(gain)
-            gain.connect(ctx.destination)
+                osc.connect(gain)
+                gain.connect(ctx.destination)
 
-            osc.onended = () => {
-                try {
-                    osc.disconnect()
-                    gain.disconnect()
-                } catch {}
+                osc.onended = () => {
+                    try {
+                        osc.disconnect()
+                        gain.disconnect()
+                    } catch {
+                        // Already disconnected
+                    }
+                }
+
+                osc.start(startAt)
+                osc.stop(stopAt)
             }
-
-            osc.start(now + i * 0.08)
-            osc.stop(now + i * 0.08 + 0.4)
-        })
-    } catch {
-        // Audio error fallback
-    }
-}
-
-export const playIncorrect = () => {
-    if (muted) return
-    const ctx = getAudioContext()
-    if (!ctx) return
-
-    try {
-        const now = ctx.currentTime
-        const osc = ctx.createOscillator()
-        const gain = ctx.createGain()
-
-        osc.type = 'sawtooth'
-        osc.frequency.setValueAtTime(180, now)
-        osc.frequency.exponentialRampToValueAtTime(90, now + 0.25)
-
-        gain.gain.setValueAtTime(0.2, now)
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.25)
-
-        osc.connect(gain)
-        gain.connect(ctx.destination)
-
-        osc.onended = () => {
-            try {
-                osc.disconnect()
-                gain.disconnect()
-            } catch {}
+        } catch {
+            // Audio playback fallback
         }
+    }
 
-        osc.start(now)
-        osc.stop(now + 0.25)
-    } catch {
-        // Audio error fallback
+    if (ctx.state === 'suspended') {
+        ctx.resume().then(schedule).catch(() => {})
+    } else {
+        schedule()
     }
 }
 
-export const playStreak = () => {
-    if (muted) return
-    const ctx = getAudioContext()
-    if (!ctx) return
-
-    try {
-        const now = ctx.currentTime
-        const notes = [440, 554.37, 659.25, 880] // A4, C#5, E5, A5
-
-        notes.forEach((freq, i) => {
-            const osc = ctx.createOscillator()
-            const gain = ctx.createGain()
-            osc.type = 'triangle'
-            osc.frequency.setValueAtTime(freq, now + i * 0.06)
-
-            gain.gain.setValueAtTime(0, now + i * 0.06)
-            gain.gain.linearRampToValueAtTime(0.25, now + i * 0.06 + 0.02)
-            gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.06 + 0.5)
-
-            osc.connect(gain)
-            gain.connect(ctx.destination)
-
-            osc.onended = () => {
-                try {
-                    osc.disconnect()
-                    gain.disconnect()
-                } catch {}
-            }
-
-            osc.start(now + i * 0.06)
-            osc.stop(now + i * 0.06 + 0.5)
-        })
-    } catch {
-        // Audio error fallback
-    }
+export const playClick = (): void => {
+    playNotes([{ freq: 320, endFreq: 120, duration: 0.05, peakGain: 0.15, type: 'triangle' }])
 }
 
-export const playVictory = () => {
-    if (muted) return
-    const ctx = getAudioContext()
-    if (!ctx) return
-
-    try {
-        const now = ctx.currentTime
-        const chord = [523.25, 659.25, 783.99, 1046.50] // C major arpeggio fanfare
-
-        chord.forEach((freq, i) => {
-            const osc = ctx.createOscillator()
-            const gain = ctx.createGain()
-            osc.type = 'sine'
-            osc.frequency.setValueAtTime(freq, now + i * 0.1)
-
-            gain.gain.setValueAtTime(0, now + i * 0.1)
-            gain.gain.linearRampToValueAtTime(0.3, now + i * 0.1 + 0.04)
-            gain.gain.exponentialRampToValueAtTime(0.001, now + i * 0.1 + 0.8)
-
-            osc.connect(gain)
-            gain.connect(ctx.destination)
-
-            osc.onended = () => {
-                try {
-                    osc.disconnect()
-                    gain.disconnect()
-                } catch {}
-            }
-
-            osc.start(now + i * 0.1)
-            osc.stop(now + i * 0.1 + 0.8)
-        })
-    } catch {
-        // Audio error fallback
-    }
+export const playCorrect = (): void => {
+    playNotes(
+        [523.25, 659.25, 783.99].map((freq, i) => ({
+            freq,
+            delay: i * 0.08,
+            duration: 0.4,
+            peakGain: 0.2,
+            attack: 0.02,
+            type: 'sine',
+        }))
+    )
 }
 
-export const playEmergencyTick = () => {
-    if (muted) return
-    const ctx = getAudioContext()
-    if (!ctx) return
-
-    try {
-        const now = ctx.currentTime
-        const osc = ctx.createOscillator()
-        const gain = ctx.createGain()
-
-        osc.type = 'sine'
-        osc.frequency.setValueAtTime(880, now)
-        osc.frequency.exponentialRampToValueAtTime(440, now + 0.04)
-
-        gain.gain.setValueAtTime(0.2, now)
-        gain.gain.exponentialRampToValueAtTime(0.001, now + 0.04)
-
-        osc.connect(gain)
-        gain.connect(ctx.destination)
-
-        osc.onended = () => {
-            try {
-                osc.disconnect()
-                gain.disconnect()
-            } catch {}
-        }
-
-        osc.start(now)
-        osc.stop(now + 0.04)
-    } catch {
-        // Audio error fallback
-    }
+export const playIncorrect = (): void => {
+    playNotes([{ freq: 180, endFreq: 90, duration: 0.25, peakGain: 0.2, type: 'sawtooth' }])
 }
 
-export const triggerHaptic = (pattern: number | number[] = 40) => {
+export const playStreak = (): void => {
+    playNotes(
+        [440, 554.37, 659.25, 880].map((freq, i) => ({
+            freq,
+            delay: i * 0.06,
+            duration: 0.5,
+            peakGain: 0.25,
+            attack: 0.02,
+            type: 'triangle',
+        }))
+    )
+}
+
+export const playVictory = (): void => {
+    playNotes(
+        [523.25, 659.25, 783.99, 1046.5].map((freq, i) => ({
+            freq,
+            delay: i * 0.1,
+            duration: 0.8,
+            peakGain: 0.3,
+            attack: 0.04,
+            type: 'sine',
+        }))
+    )
+}
+
+export const playEmergencyTick = (): void => {
+    playNotes([{ freq: 880, endFreq: 440, duration: 0.04, peakGain: 0.16, type: 'sine' }])
+}
+
+export const triggerHaptic = (pattern: number | number[] = 40): void => {
     if (typeof navigator !== 'undefined' && 'vibrate' in navigator) {
         try {
             navigator.vibrate(pattern)

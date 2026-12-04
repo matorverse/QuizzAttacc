@@ -6,7 +6,11 @@ export default defineConfig({
     server: {
         port: 3000,
     },
+    esbuild: {
+        drop: ['debugger'],
+    },
     build: {
+        target: 'es2020',
         rollupOptions: {
             output: {
                 manualChunks: {

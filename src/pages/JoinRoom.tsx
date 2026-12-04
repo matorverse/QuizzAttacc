@@ -1,250 +1,212 @@
-import { useState } from 'react'
-import { useNavigate } from 'react-router-dom'
-import { supabase } from '../lib/supabase'
-import { formatRoomCode, parseRoomCode, saveGameState } from '../lib/gameLogic'
-import { joinLocalDuel } from '../lib/localDuel'
+import { useState, useEffect } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
+import { supabase, ensureAnonSession } from '../lib/supabase'
+import {
+    formatRoomCode,
+    parseRoomCode,
+    saveGameState,
+    saveDisplayName,
+    loadDisplayName,
+    getPersistentIdentity,
+    clearWaitingRoom,
+} from '../lib/gameLogic'
+
+function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout>
+    return Promise.race([
+        promise.finally(() => clearTimeout(timer)),
+        new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(label)), ms)
+        }),
+    ])
+}
 
 export default function JoinRoom() {
     const navigate = useNavigate()
+    const [searchParams] = useSearchParams()
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState('')
-    const [formData, setFormData] = useState({
-        displayName: '',
+    const [formData, setFormData] = useState(() => ({
+        displayName: loadDisplayName(),
         roomCode: '',
-    })
+    }))
+
+    useEffect(() => {
+        const paramCode = searchParams.get('code')
+        if (paramCode) {
+            setFormData((prev) => ({
+                ...prev,
+                roomCode: formatRoomCode(paramCode),
+            }))
+        }
+    }, [searchParams])
 
     const handleRoomCodeChange = (e: React.ChangeEvent<HTMLInputElement>) => {
         const formatted = formatRoomCode(e.target.value)
         setFormData({ ...formData, roomCode: formatted })
     }
 
-    const joinRoomDirectly = async (cleanCode: string) => {
-        const { data: { user } } = await supabase.auth.getUser()
-        let playerId: string
-        if (user) {
-            const { data: existingPlayer } = await supabase.from('players').select('id').eq('auth_id', user.id).maybeSingle()
-            if (existingPlayer) {
-                playerId = existingPlayer.id
-                await supabase.from('players').update({ display_name: formData.displayName }).eq('id', playerId)
-            } else {
-                const { data: newP, error: pErr } = await supabase.from('players').insert({ display_name: formData.displayName, auth_id: user.id }).select('id').single()
-                if (pErr) throw pErr
-                playerId = newP.id
-            }
-        } else {
-            const { data: newP, error: pErr } = await supabase.from('players').insert({ display_name: formData.displayName }).select('id').single()
-            if (pErr) throw pErr
-            playerId = newP.id
-        }
-
-        const { data: room, error: roomErr } = await supabase.from('rooms').select('*').eq('code', cleanCode).single()
-        if (roomErr || !room) throw new Error('Room not found')
-
-        if (new Date(room.expires_at) < new Date()) {
-            throw new Error('Room has expired')
-        }
-
-        const { data: match, error: matchErr } = await supabase.from('matches').select('*').eq('room_id', room.id).single()
-        if (matchErr || !match) throw new Error('Match not found')
-        if (match.status !== 'waiting') throw new Error(`Cannot join: match is ${match.status}`)
-        if (match.player2_id) throw new Error('Room is full')
-        if (match.player1_id === playerId) throw new Error('You are already the host of this room')
-
-        // Attempt RPC call first for atomic execution
-        try {
-            const { data: rpcResult, error: rpcErr } = await supabase.rpc('join_and_setup_match', {
-                p_match_id: match.id,
-                p_player2_id: playerId,
-            })
-            if (!rpcErr && rpcResult && rpcResult.success) {
-                return rpcResult
-            }
-        } catch {
-            // Fallback to client multi-query approach
-        }
-
-        await supabase.from('matches').update({
-            player2_id: playerId,
-            status: 'active',
-            started_at: new Date().toISOString(),
-            updated_at: new Date().toISOString(),
-        }).eq('id', match.id)
-
-        // Select question pool
-        const { data: exactQuestions } = await supabase.from('questions').select('id').eq('topic', room.topic).eq('difficulty', room.difficulty)
-        let pool = exactQuestions || []
-
-        if (pool.length < room.question_count) {
-            const { data: topicQuestions } = await supabase.from('questions').select('id').eq('topic', room.topic)
-            if (topicQuestions && topicQuestions.length > 0) {
-                const existingIds = new Set(pool.map((q) => q.id))
-                const extra = topicQuestions.filter((q) => !existingIds.has(q.id))
-                pool = [...pool, ...extra]
-            }
-        }
-
-        if (pool.length < room.question_count) {
-            const { data: allQuestions } = await supabase.from('questions').select('id')
-            if (allQuestions && allQuestions.length > 0) {
-                const existingIds = new Set(pool.map((q) => q.id))
-                const extra = allQuestions.filter((q) => !existingIds.has(q.id))
-                pool = [...pool, ...extra]
-            }
-        }
-
-        if (pool.length < room.question_count) {
-            throw new Error(`Not enough questions available (required ${room.question_count}, found ${pool.length})`)
-        }
-
-        const shuffled = [...pool]
-        for (let i = shuffled.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1))
-            ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
-        }
-        const selected = shuffled.slice(0, room.question_count)
-
-        const matchQuestions = selected.map((q, index) => ({
-            match_id: match.id,
-            question_id: q.id,
-            question_order: index + 1,
-            started_at: index === 0 ? new Date().toISOString() : null,
+    const joinLocalRoom = async (cleanName: string, cleanCode: string) => {
+        const { joinLocalDuel, getLocalPublicQuestions } = await import('../lib/localDuel')
+        const localResult = joinLocalDuel(cleanName, cleanCode)
+        const questions = getLocalPublicQuestions(localResult.matchId).map((item) => ({
+            ...item.questions,
+            question_order: item.question_order,
         }))
 
-        await supabase.from('match_questions').insert(matchQuestions)
+        clearWaitingRoom()
+        saveGameState({
+            matchId: localResult.matchId,
+            playerId: localResult.playerId,
+            opponentId: localResult.opponent.id,
+            currentQuestionOrder: 1,
+            totalQuestions: localResult.roomSettings.questionCount,
+            timePerQuestion: localResult.roomSettings.timePerQuestion,
+            topic: localResult.roomSettings.topic,
+            difficulty: localResult.roomSettings.difficulty,
+            isLocal: true,
+        })
 
-        const { data: hostPlayer } = await supabase.from('players').select('display_name').eq('id', match.player1_id).single()
-
-        return {
-            success: true,
-            matchId: match.id,
-            playerId,
-            opponent: {
-                id: match.player1_id,
-                displayName: hostPlayer?.display_name || 'Host',
+        navigate(`/game/${localResult.matchId}`, {
+            state: {
+                prefetchedQuestions: questions,
+                roomSettings: localResult.roomSettings,
+                opponentName: localResult.opponent.displayName,
             },
-            roomSettings: {
-                topic: room.topic,
-                difficulty: room.difficulty,
-                questionCount: room.question_count,
-                timePerQuestion: room.time_per_question,
-            }
-        }
+        })
     }
 
     const handleJoin = async (e: React.FormEvent) => {
         e.preventDefault()
         setError('')
+
+        const cleanName = formData.displayName.trim()
+        const cleanCode = parseRoomCode(formData.roomCode)
+
+        if (cleanName.length < 2 || cleanName.length > 30) {
+            setError('Display name must be between 2 and 30 characters')
+            return
+        }
+
+        if (cleanCode.length !== 6) {
+            setError('Please enter a full 6-character table code')
+            return
+        }
+
+        saveDisplayName(cleanName)
+        void import('./GameArena')
         setLoading(true)
 
         try {
-            const cleanCode = parseRoomCode(formData.roomCode)
+            // Fast path for same-browser Local Tavern Duel tabs or offline mode
+            let hasLocalTable = false
+            try {
+                hasLocalTable = Boolean(localStorage.getItem(`quizzattacc_room_to_match_${cleanCode}`))
+            } catch {
+                hasLocalTable = false
+            }
 
-            const tryRemoteJoin = async () => {
-                try {
-                    await Promise.race([
-                        supabase.auth.signInAnonymously(),
-                        new Promise((_, reject) => setTimeout(() => reject(new Error('Auth timeout')), 1200))
-                    ])
-                } catch {
-                    // Auth fallback
+            if (hasLocalTable || (typeof navigator !== 'undefined' && navigator.onLine === false)) {
+                await joinLocalRoom(cleanName, cleanCode)
+                return
+            }
+
+            await withTimeout(ensureAnonSession(), 3000, 'Auth setup timed out').catch(() => {})
+
+            const persistent = getPersistentIdentity()
+            let result: any = null
+
+            // Primary fast path: 1-RTT atomic PostgreSQL RPC
+            const { data: rpcData, error: rpcError } = await withTimeout(
+                Promise.resolve(
+                    supabase.rpc('join_and_setup_match', {
+                        p_room_code: cleanCode,
+                        p_display_name: cleanName,
+                        p_player_id: persistent?.playerId ?? null,
+                        p_player_secret: persistent?.playerSecret ?? null,
+                    })
+                ),
+                8000,
+                'Server request timed out'
+            )
+
+            if (!rpcError && rpcData) {
+                if (rpcData.success) {
+                    result = rpcData
+                } else if (rpcData.code === 'INSUFFICIENT_QUESTIONS') {
+                    // Edge Function fallback to dynamically populate OpenTDB questions
+                    const { data: funcData, error: funcError } = await withTimeout(
+                        supabase.functions.invoke('join-room', {
+                            body: {
+                                displayName: cleanName,
+                                roomCode: cleanCode,
+                                playerId: persistent?.playerId ?? null,
+                                playerSecret: persistent?.playerSecret ?? null,
+                            },
+                        }),
+                        10000,
+                        'Edge function timed out'
+                    )
+                    if (funcError) throw new Error(funcError.message || 'Unable to join room')
+                    if (!funcData?.success) throw new Error(funcData?.error || 'Failed to join room')
+                    result = funcData
+                } else {
+                    // Surface real server rejection (Room not found / expired / full / already host)
+                    throw new Error(rpcData.error || 'Failed to join room')
                 }
-
-                const { data, error: functionError } = await Promise.race([
+            } else {
+                const { data: funcData, error: funcError } = await withTimeout(
                     supabase.functions.invoke('join-room', {
                         body: {
-                            displayName: formData.displayName,
+                            displayName: cleanName,
                             roomCode: cleanCode,
+                            playerId: persistent?.playerId ?? null,
+                            playerSecret: persistent?.playerSecret ?? null,
                         },
                     }),
-                    new Promise<any>((_, reject) => setTimeout(() => reject(new Error('Function timeout')), 1500))
-                ])
-
-                if (functionError || !data?.success) {
-                    return await Promise.race([
-                        joinRoomDirectly(cleanCode),
-                        new Promise<any>((_, reject) => setTimeout(() => reject(new Error('DB timeout')), 1500))
-                    ])
-                }
-                return data
+                    8000,
+                    'Edge function timed out'
+                )
+                if (funcError) throw new Error(funcError.message || 'Unable to reach game server')
+                if (!funcData?.success) throw new Error(funcData?.error || 'Failed to join room')
+                result = funcData
             }
 
-            const result = await tryRemoteJoin()
-            if (!result || !result.success) throw new Error('Failed to join room')
-
-            // Send instant Realtime broadcast signal with safe delivery guarantee before navigation
-            try {
-                const bChannel = supabase.channel(`match:${result.matchId}`)
-                await new Promise<void>((resolve) => {
-                    let resolved = false
-                    const finish = () => {
-                        if (!resolved) {
-                            resolved = true
-                            bChannel.unsubscribe()
-                            resolve()
-                        }
-                    }
-
-                    bChannel.subscribe(async (status) => {
-                        if (status === 'SUBSCRIBED') {
-                            await bChannel.send({
-                                type: 'broadcast',
-                                event: 'PLAYER_JOINED',
-                                payload: { matchId: result.matchId },
-                            })
-                            finish()
-                        } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') {
-                            finish()
-                        }
-                    })
-
-                    setTimeout(finish, 400)
-                })
-            } catch {
-                // Ignore broadcast error fallback
-            }
-
+            clearWaitingRoom()
             saveGameState({
                 matchId: result.matchId,
                 playerId: result.playerId,
+                playerSecret: result.playerSecret,
                 opponentId: result.opponent.id,
                 currentQuestionOrder: 1,
                 totalQuestions: result.roomSettings.questionCount,
                 timePerQuestion: result.roomSettings.timePerQuestion,
                 topic: result.roomSettings.topic,
                 difficulty: result.roomSettings.difficulty,
+                isLocal: false,
             })
 
-            navigate(`/game/${result.matchId}`)
+            navigate(`/game/${result.matchId}`, {
+                state: {
+                    prefetchedQuestions: result.questions,
+                    roomSettings: result.roomSettings,
+                    opponentName: result.opponent?.displayName,
+                },
+            })
         } catch (err: any) {
-            console.warn('Remote Supabase join failed, attempting Local Tavern Duel mode:', err.message)
-            try {
-                const cleanCode = parseRoomCode(formData.roomCode)
-                const localResult = joinLocalDuel(formData.displayName, cleanCode)
-
-                saveGameState({
-                    matchId: localResult.matchId,
-                    playerId: localResult.playerId,
-                    opponentId: localResult.opponent.id,
-                    currentQuestionOrder: 1,
-                    totalQuestions: localResult.roomSettings.questionCount,
-                    timePerQuestion: localResult.roomSettings.timePerQuestion,
-                    topic: localResult.roomSettings.topic,
-                    difficulty: localResult.roomSettings.difficulty,
-                })
-
-                navigate(`/game/${localResult.matchId}`)
-                return
-            } catch (localErr: any) {
-                setError(localErr.message || 'Failed to join room')
-                setLoading(false)
-            }
+            setError(err?.message || 'Failed to join room')
+            setLoading(false)
         }
     }
 
+    const cleanCodeLen = parseRoomCode(formData.roomCode).length
+    const cleanNameLen = formData.displayName.trim().length
+
     return (
-        <div className="min-h-screen flex items-center justify-center p-4">
+        <div className="min-h-[100dvh] flex items-center justify-center p-4">
             <div className="max-w-md w-full">
                 <button
+                    type="button"
                     onClick={() => navigate('/')}
                     className="mb-4 text-parchment-muted hover:text-gold transition-colors flex items-center gap-2 font-serif text-sm"
                 >
@@ -258,7 +220,9 @@ export default function JoinRoom() {
 
                     <form onSubmit={handleJoin} className="space-y-5">
                         <div>
-                            <label className="block text-sm font-serif font-bold text-parchment-text mb-2">Your Display Name</label>
+                            <label htmlFor="join-display-name" className="block text-sm font-serif font-bold text-parchment-text mb-2">
+                                Your Display Name
+                            </label>
                             <input
                                 id="join-display-name"
                                 type="text"
@@ -273,18 +237,23 @@ export default function JoinRoom() {
                         </div>
 
                         <div>
-                            <label className="block text-sm font-serif font-bold text-parchment-text mb-2">6-Character Table Code</label>
+                            <label htmlFor="join-room-code" className="block text-sm font-serif font-bold text-parchment-text mb-2">
+                                6-Character Table Code
+                            </label>
                             <input
                                 id="join-room-code"
                                 type="text"
-                                className="input text-center text-3xl font-serif font-bold tracking-widest text-wood-dark"
+                                className="input text-center text-3xl font-serif font-bold tracking-widest text-wood-dark uppercase"
                                 placeholder="XXX-XXX"
                                 value={formData.roomCode}
                                 onChange={handleRoomCodeChange}
                                 maxLength={7}
+                                autoComplete="off"
                                 required
                             />
-                            <p className="text-xs text-parchment-muted font-serif mt-1.5">Enter the code provided by the table host</p>
+                            <p className="text-xs text-parchment-muted font-serif mt-1.5">
+                                Enter the code provided by the table host
+                            </p>
                         </div>
 
                         {error && (
@@ -296,7 +265,7 @@ export default function JoinRoom() {
                         <button
                             id="join-duel-btn"
                             type="submit"
-                            disabled={loading || !formData.displayName || formData.roomCode.length < 6}
+                            disabled={loading || cleanNameLen < 2 || cleanCodeLen < 6}
                             className="btn-primary w-full flex items-center justify-center gap-2 py-4"
                         >
                             {loading ? (
@@ -305,9 +274,7 @@ export default function JoinRoom() {
                                     <span>Entering Table...</span>
                                 </>
                             ) : (
-                                <>
-                                    <span>⚔️ Join Duel</span>
-                                </>
+                                <span>⚔️ Join Duel</span>
                             )}
                         </button>
                     </form>

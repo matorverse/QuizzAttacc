@@ -1,20 +1,73 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
-import { supabase, Question, MatchScore } from '../lib/supabase'
-import { loadGameState, getStreakText, getPlayerAvatar, decodeHtmlEntities } from '../lib/gameLogic'
-import { playClick, playCorrect, playIncorrect, playStreak, isAudioMuted, toggleAudioMute, triggerHaptic } from '../lib/audio'
-import { getLocalPublicQuestions, getLocalMatch, submitLocalAnswer, forfeitLocalMatch, subscribeDuelEvents, broadcastDuelEvent } from '../lib/localDuel'
+import { useParams, useNavigate, useLocation } from 'react-router-dom'
+import {
+    supabase,
+    PublicQuestion,
+    MatchScore,
+    MatchArenaState,
+    SubmitAnswerResponse,
+} from '../lib/supabase'
+import {
+    loadGameState,
+    getMatchCredentials,
+    getStreakText,
+    getPlayerAvatar,
+    decodeHtmlEntities,
+    ConnectionState,
+} from '../lib/gameLogic'
+import {
+    playClick,
+    playCorrect,
+    playIncorrect,
+    playStreak,
+    isAudioMuted,
+    toggleAudioMute,
+    triggerHaptic,
+} from '../lib/audio'
 import Timer from '../components/Timer'
 import ScoreBoard from '../components/ScoreBoard'
 import ConnectionStatus from '../components/ConnectionStatus'
 import BattleProgressBar from '../components/BattleProgressBar'
 
+interface ArenaLocationState {
+    prefetchedState?: MatchArenaState
+    prefetchedQuestions?: PublicQuestion[]
+    roomSettings?: {
+        topic: string
+        difficulty: string
+        questionCount: number
+        timePerQuestion: number
+    }
+    opponentName?: string
+}
+
+function normalizeQuestion(q: PublicQuestion): PublicQuestion {
+    return {
+        ...q,
+        question_text: decodeHtmlEntities(q.question_text),
+        options: q.options.map((opt) => decodeHtmlEntities(opt)),
+        explanation: q.explanation ? decodeHtmlEntities(q.explanation) : undefined,
+    }
+}
+
 export default function GameArena() {
     const { matchId } = useParams<{ matchId: string }>()
     const navigate = useNavigate()
+    const location = useLocation()
+    const routeStateRef = useRef<ArenaLocationState | null>((location.state as ArenaLocationState | null) ?? null)
+    const routeState = routeStateRef.current
 
     const [loading, setLoading] = useState(true)
-    const [currentQuestion, setCurrentQuestion] = useState<Question | null>(null)
+    const [arenaError, setArenaError] = useState<string | null>(null)
+    const [matchAbandoned, setMatchAbandoned] = useState(false)
+    const [submitError, setSubmitError] = useState<string | null>(null)
+    const [pendingSubmission, setPendingSubmission] = useState<{
+        answerIndex: number
+        timeTakenMs: number
+        question: PublicQuestion
+    } | null>(null)
+
+    const [currentQuestion, setCurrentQuestion] = useState<PublicQuestion | null>(null)
     const [questionOrder, setQuestionOrder] = useState(1)
     const [totalQuestions, setTotalQuestions] = useState(10)
     const [timePerQuestion, setTimePerQuestion] = useState(15)
@@ -27,9 +80,10 @@ export default function GameArena() {
     const [waitingForOpponent, setWaitingForOpponent] = useState(false)
     const [questionStartTime, setQuestionStartTime] = useState<number>(Date.now())
     const [forfeitCountdown, setForfeitCountdown] = useState<number>(30)
+    const [forfeitError, setForfeitError] = useState<string | null>(null)
 
     const [myPlayerName, setMyPlayerName] = useState('You')
-    const [opponentPlayerName, setOpponentPlayerName] = useState('Opponent')
+    const [opponentPlayerName, setOpponentPlayerName] = useState(routeState?.opponentName || 'Opponent')
     const [myScore, setMyScore] = useState(0)
     const [opponentScore, setOpponentScore] = useState(0)
     const [myStreak, setMyStreak] = useState(0)
@@ -38,184 +92,283 @@ export default function GameArena() {
     const [opponentAnsweredCurrent, setOpponentAnsweredCurrent] = useState(false)
     const [floatingScoreText, setFloatingScoreText] = useState<string | null>(null)
 
-    const [connectionState, setConnectionState] = useState<'connected' | 'reconnecting' | 'disconnected'>('connected')
+    const [connectionState, setConnectionState] = useState<ConnectionState>('connected')
     const [muted, setMuted] = useState(isAudioMuted())
 
-    // Zero-knowledge question deck (does NOT contain correct_answer_index)
-    const prefetchedQuestionsRef = useRef<Record<number, Question>>({})
-    const questionOrderRef = useRef<number>(1)
-    const eventsChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null)
-    const gameState = useMemo(() => loadGameState(), [])
+    const creds = useMemo(() => getMatchCredentials(matchId), [matchId])
+    const savedGame = useMemo(() => loadGameState(), [])
+    const playerId = creds?.playerId || savedGame?.playerId || ''
+    const playerSecret = creds?.playerSecret || savedGame?.playerSecret
+
+    const prefetchedQuestionsRef = useRef<Record<number, PublicQuestion>>({})
+    const processedScoreIdsRef = useRef<Set<string>>(new Set())
+    const arenaChannelRef = useRef<ReturnType<typeof supabase.channel> | null>(null)
+    const feedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+    const isMountedRef = useRef(true)
+
+    // Stable refs so Timer interval never resets on unrelated UI state updates
+    const questionOrderRef = useRef(1)
+    const totalQuestionsRef = useRef(10)
+    const currentQuestionRef = useRef<PublicQuestion | null>(null)
+    const selectedAnswerRef = useRef<number | null>(null)
+    const submittingRef = useRef(false)
+    const showFeedbackRef = useRef(false)
+    const waitingRef = useRef(false)
+    const questionStartTimeRef = useRef(Date.now())
+    const myStreakRef = useRef(0)
+    const finishingRef = useRef(false)
+
+    currentQuestionRef.current = currentQuestion
+    selectedAnswerRef.current = selectedAnswer
+    submittingRef.current = submitting
+    showFeedbackRef.current = showFeedback
+    waitingRef.current = waitingForOpponent
+    myStreakRef.current = myStreak
+
+    const cacheQuestions = useCallback((questions: PublicQuestion[]) => {
+        questions.forEach((q, idx) => {
+            const order = q.question_order ?? idx + 1
+            prefetchedQuestionsRef.current[order] = normalizeQuestion(q)
+        })
+    }, [])
+
+    const displayQuestion = useCallback((order: number, elapsedMs: number = 0) => {
+        const q = prefetchedQuestionsRef.current[order]
+        if (!q) {
+            setArenaError('Question data is unavailable for this scroll.')
+            setLoading(false)
+            return false
+        }
+
+        const anchoredStart = Date.now() - Math.max(0, elapsedMs)
+        questionOrderRef.current = order
+        questionStartTimeRef.current = anchoredStart
+
+        setCurrentQuestion(q)
+        setQuestionOrder(order)
+        setQuestionStartTime(anchoredStart)
+        setSelectedAnswer(null)
+        setIsCorrect(null)
+        setCorrectAnswerIndex(null)
+        setShowFeedback(false)
+        setSubmitting(false)
+        setSubmitError(null)
+        setPendingSubmission(null)
+        setOpponentAnsweredCurrent(false)
+        setFloatingScoreText(null)
+        setLoading(false)
+
+        if (order >= totalQuestionsRef.current) {
+            void import('./Results')
+        }
+        return true
+    }, [])
+
+    const applyRemoteArenaState = useCallback(
+        (state: MatchArenaState, hydrateQuestion: boolean) => {
+            if (!isMountedRef.current || !state.success || !state.match) return
+
+            if (state.match.status === 'finished') {
+                if (!finishingRef.current) {
+                    navigate(`/results/${matchId}`, { replace: true })
+                }
+                return
+            }
+
+            if (state.match.status === 'abandoned') {
+                setMatchAbandoned(true)
+                setLoading(false)
+                return
+            }
+
+            if (state.roomSettings) {
+                setTotalQuestions(state.roomSettings.questionCount)
+                totalQuestionsRef.current = state.roomSettings.questionCount
+                setTimePerQuestion(state.roomSettings.timePerQuestion)
+            }
+
+            if (state.players) {
+                setMyPlayerName(state.players.myName)
+                setOpponentPlayerName(state.players.opponentName)
+            }
+
+            if (state.scores) {
+                setMyScore(state.scores.myScore)
+                setOpponentScore(state.scores.opponentScore)
+                setMyStreak(state.scores.myStreak)
+                setOpponentStreak(state.scores.opponentStreak)
+            }
+
+            if (state.questions && state.questions.length > 0) {
+                cacheQuestions(state.questions)
+            }
+
+            if (state.progress) {
+                setOpponentQuestionOrder(state.progress.opponentQuestionOrder)
+                const total = state.roomSettings?.questionCount ?? totalQuestionsRef.current
+                if (hydrateQuestion) {
+                    if (state.progress.nextOrder > total) {
+                        setWaitingForOpponent(true)
+                        setLoading(false)
+                        void import('./Results')
+                    } else {
+                        displayQuestion(state.progress.nextOrder, state.progress.questionElapsedMs || 0)
+                    }
+                }
+            }
+        },
+        [cacheQuestions, displayQuestion, matchId, navigate]
+    )
+
+    const resyncRemoteState = useCallback(
+        async (hydrateQuestion: boolean = false) => {
+            if (!matchId || !playerId || matchId.startsWith('match-')) return
+            try {
+                const { data, error } = await supabase.rpc('get_match_arena_state', {
+                    p_match_id: matchId,
+                    p_player_id: playerId,
+                    p_player_secret: playerSecret ?? null,
+                })
+                if (!error && data?.success) {
+                    applyRemoteArenaState(data as MatchArenaState, hydrateQuestion)
+                } else if (data && !data.success && hydrateQuestion) {
+                    setArenaError(data.error || 'Unable to load match state.')
+                    setLoading(false)
+                }
+            } catch {
+                if (hydrateQuestion) {
+                    setArenaError('Connection lost while loading arena.')
+                    setLoading(false)
+                }
+            }
+        },
+        [applyRemoteArenaState, matchId, playerId, playerSecret]
+    )
 
     useEffect(() => {
-        if (!matchId || !gameState) {
+        isMountedRef.current = true
+
+        if (!matchId || !playerId) {
             navigate('/')
             return
         }
 
-        if (gameState.totalQuestions) setTotalQuestions(gameState.totalQuestions)
-        if (gameState.timePerQuestion) setTimePerQuestion(gameState.timePerQuestion)
+        if (savedGame?.matchId === matchId) {
+            if (savedGame.totalQuestions) {
+                setTotalQuestions(savedGame.totalQuestions)
+                totalQuestionsRef.current = savedGame.totalQuestions
+            }
+            if (savedGame.timePerQuestion) {
+                setTimePerQuestion(savedGame.timePerQuestion)
+            }
+        }
 
-        let isMounted = true
-
-        // If local duel match
+        // Local Tavern Duel mode
         if (matchId.startsWith('match-')) {
-            setConnectionState('connected')
-            const qList = getLocalPublicQuestions(matchId)
-            if (qList && isMounted) {
-                qList.forEach((item) => {
-                    // @ts-ignore
-                    prefetchedQuestionsRef.current[item.question_order] = item.questions
-                })
-            }
+            let localUnsub: (() => void) | null = null
 
-            const lMatch = getLocalMatch(matchId)
-            if (lMatch && isMounted) {
-                setTotalQuestions(lMatch.questions.length)
-                if (lMatch.player1_id === gameState.playerId) {
-                    setMyPlayerName(lMatch.player1_name)
-                    setOpponentPlayerName(lMatch.player2_name || 'Opponent')
-                } else {
-                    setMyPlayerName(lMatch.player2_name || 'Guest')
-                    setOpponentPlayerName(lMatch.player1_name)
-                }
-            }
-
-            // Subscribe to local duel events
-            const unsub = subscribeDuelEvents(matchId, (event, payload) => {
-                if (!isMounted) return
-                if (event === 'PLAYER_ANSWERED' && payload.playerId !== gameState.playerId) {
-                    setOpponentQuestionOrder(payload.questionOrder || 1)
-                    if (payload.questionOrder === questionOrderRef.current) {
-                        setOpponentAnsweredCurrent(true)
+            const initLocal = async () => {
+                try {
+                    const { getLocalArenaSnapshot, subscribeDuelEvents } = await import('../lib/localDuel')
+                    const snap = getLocalArenaSnapshot(matchId, playerId)
+                    if (!snap || !isMountedRef.current) {
+                        navigate('/')
+                        return
                     }
-                } else if (event === 'SCORE_UPDATED' && payload.playerId !== gameState.playerId) {
-                    setOpponentScore((prev) => prev + (payload.totalPoints || 0))
-                    setOpponentStreak(payload.currentStreak || 0)
-                } else if (event === 'MATCH_FINISHED') {
-                    navigate(`/results/${matchId}`)
-                }
-            })
 
-            loadQuestion(1)
+                    if (snap.status === 'finished') {
+                        navigate(`/results/${matchId}`, { replace: true })
+                        return
+                    }
+                    if (snap.status === 'abandoned') {
+                        setMatchAbandoned(true)
+                        setLoading(false)
+                        return
+                    }
+
+                    setConnectionState('connected')
+                    setMyPlayerName(snap.myName)
+                    setOpponentPlayerName(snap.opponentName)
+                    setMyScore(snap.myScore)
+                    setOpponentScore(snap.opponentScore)
+                    setMyStreak(snap.myStreak)
+                    setOpponentStreak(snap.opponentStreak)
+                    setOpponentQuestionOrder(snap.opponentQuestionOrder)
+                    setTotalQuestions(snap.totalQuestions)
+                    totalQuestionsRef.current = snap.totalQuestions
+                    setTimePerQuestion(snap.timePerQuestion)
+
+                    cacheQuestions(
+                        snap.questions.map((item) => ({
+                            ...item.questions,
+                            question_order: item.question_order,
+                            difficulty: item.questions.difficulty as PublicQuestion['difficulty'],
+                        }))
+                    )
+
+                    if (snap.nextOrder > snap.totalQuestions) {
+                        setWaitingForOpponent(true)
+                        setLoading(false)
+                        void import('./Results')
+                    } else {
+                        displayQuestion(snap.nextOrder, 0)
+                    }
+
+                    localUnsub = subscribeDuelEvents(matchId, (event, payload) => {
+                        if (!isMountedRef.current) return
+                        if (event === 'PLAYER_ANSWERED' && payload.playerId !== playerId) {
+                            setOpponentQuestionOrder(payload.questionOrder || 1)
+                            if (payload.questionOrder === questionOrderRef.current) {
+                                setOpponentAnsweredCurrent(true)
+                            }
+                        } else if (event === 'SCORE_UPDATED' && payload.playerId !== playerId) {
+                            if (typeof payload.totalScore === 'number') {
+                                setOpponentScore(payload.totalScore)
+                            } else {
+                                setOpponentScore((prev) => prev + (payload.totalPoints || 0))
+                            }
+                            setOpponentStreak(payload.currentStreak || 0)
+                        } else if (event === 'MATCH_FINISHED') {
+                            if (!finishingRef.current) {
+                                navigate(`/results/${matchId}`, { replace: true })
+                            }
+                        }
+                    })
+                } catch {
+                    setArenaError('Failed to initialize local duel.')
+                    setLoading(false)
+                }
+            }
+
+            void initLocal()
 
             return () => {
-                isMounted = false
-                unsub()
+                isMountedRef.current = false
+                if (feedbackTimeoutRef.current) clearTimeout(feedbackTimeoutRef.current)
+                if (localUnsub) localUnsub()
             }
         }
 
-        const initializeArena = async () => {
-            try {
-
-                // Zero-knowledge question retrieval: strictly omit correct_answer_index and explanation
-                const { data: mqList } = await supabase
-                    .from('match_questions')
-                    .select('question_order, question_id, questions(id, topic, difficulty, question_text, options)')
-                    .eq('match_id', matchId)
-                    .order('question_order', { ascending: true })
-
-                if (mqList && isMounted) {
-                    mqList.forEach((item) => {
-                        if (item.questions) {
-                            // @ts-ignore
-                            prefetchedQuestionsRef.current[item.question_order] = item.questions
-                        }
-                    })
-                }
-
-                const { data: matchData, error: matchError } = await supabase
-                    .from('matches')
-                    .select('*, rooms(*)')
-                    .eq('id', matchId)
-                    .single()
-
-                if (matchError || !matchData) {
-                    navigate('/')
-                    return
-                }
-
-                if (matchData.status === 'finished') {
-                    navigate(`/results/${matchId}`)
-                    return
-                }
-
-                if (matchData.rooms?.question_count) setTotalQuestions(matchData.rooms.question_count)
-                if (matchData.rooms?.time_per_question) setTimePerQuestion(matchData.rooms.time_per_question)
-
-                const p1Id = matchData.player1_id
-                const p2Id = matchData.player2_id
-
-                if (p1Id || p2Id) {
-                    const playerIds = [p1Id, p2Id].filter(Boolean)
-                    const { data: playersData } = await supabase
-                        .from('players')
-                        .select('id, display_name')
-                        .in('id', playerIds)
-
-                    if (playersData && isMounted) {
-                        const myPlayer = playersData.find((p) => p.id === gameState.playerId)
-                        const oppPlayer = playersData.find((p) => p.id !== gameState.playerId)
-
-                        if (myPlayer) setMyPlayerName(myPlayer.display_name)
-                        if (oppPlayer) setOpponentPlayerName(oppPlayer.display_name)
-                    }
-                }
-
-                const { data: scoresData } = await supabase
-                    .from('match_scores')
-                    .select('*')
-                    .eq('match_id', matchId)
-
-                if (scoresData && isMounted) {
-                    let mScore = 0
-                    let oScore = 0
-                    let mStreak = 0
-                    let oStreak = 0
-
-                    scoresData.forEach((s: MatchScore) => {
-                        if (s.player_id === gameState.playerId) {
-                            mScore += s.total_points
-                            mStreak = s.current_streak
-                        } else {
-                            oScore += s.total_points
-                            oStreak = s.current_streak
-                        }
-                    })
-
-                    setMyScore(mScore)
-                    setOpponentScore(oScore)
-                    setMyStreak(mStreak)
-                    setOpponentStreak(oStreak)
-                }
-
-                const { data: answeredQuestions } = await supabase
-                    .from('player_answers')
-                    .select('question_id')
-                    .eq('match_id', matchId)
-                    .eq('player_id', gameState.playerId)
-
-                let nextOrder = 1
-                if (answeredQuestions && answeredQuestions.length > 0) {
-                    nextOrder = answeredQuestions.length + 1
-                }
-
-                if (nextOrder > (matchData.rooms?.question_count || gameState.totalQuestions || 10)) {
-                    setWaitingForOpponent(true)
-                    setLoading(false)
-                } else {
-                    await loadQuestion(nextOrder)
-                }
-            } catch (err) {
-                console.error('Initialization error:', err)
+        // Remote mode: hydrate immediately if prefetched from CreateRoom / JoinRoom
+        if (routeState?.prefetchedState) {
+            applyRemoteArenaState(routeState.prefetchedState, true)
+        } else if (routeState?.prefetchedQuestions && routeState.prefetchedQuestions.length > 0) {
+            if (routeState.roomSettings) {
+                setTotalQuestions(routeState.roomSettings.questionCount)
+                totalQuestionsRef.current = routeState.roomSettings.questionCount
+                setTimePerQuestion(routeState.roomSettings.timePerQuestion)
             }
+            cacheQuestions(routeState.prefetchedQuestions)
+            displayQuestion(1, 0)
+            // Still sync names/scores/server-anchored timer in background
+            void resyncRemoteState(false)
+        } else {
+            void resyncRemoteState(true)
         }
 
-        initializeArena()
-
-        // Realtime Scores Channel
-        const scoreChannel = supabase
-            .channel(`match_scores:${matchId}`)
+        // Single multiplexed Realtime channel (postgres_changes + broadcast)
+        const arenaChannel = supabase
+            .channel(`arena:${matchId}`)
             .on(
                 'postgres_changes',
                 {
@@ -226,7 +379,10 @@ export default function GameArena() {
                 },
                 (payload) => {
                     const score = payload.new as MatchScore
-                    if (score.player_id === gameState.playerId) {
+                    if (!score?.id || processedScoreIdsRef.current.has(score.id)) return
+                    processedScoreIdsRef.current.add(score.id)
+
+                    if (score.player_id === playerId) {
                         setMyScore((prev) => prev + score.total_points)
                         setMyStreak(score.current_streak)
                     } else {
@@ -235,17 +391,6 @@ export default function GameArena() {
                     }
                 }
             )
-            .subscribe((status) => {
-                if (status === 'SUBSCRIBED') {
-                    setConnectionState('connected')
-                } else if (status === 'CHANNEL_ERROR') {
-                    setConnectionState('disconnected')
-                }
-            })
-
-        // Realtime Match Status Channel
-        const matchChannel = supabase
-            .channel(`match_status:${matchId}`)
             .on(
                 'postgres_changes',
                 {
@@ -255,18 +400,15 @@ export default function GameArena() {
                     filter: `id=eq.${matchId}`,
                 },
                 (payload) => {
-                    if (payload.new.status === 'finished') {
-                        navigate(`/results/${matchId}`)
+                    if (payload.new?.status === 'finished' && !finishingRef.current) {
+                        navigate(`/results/${matchId}`, { replace: true })
+                    } else if (payload.new?.status === 'abandoned') {
+                        setMatchAbandoned(true)
                     }
                 }
             )
-            .subscribe()
-
-        // Realtime Broadcast Channel for Live Opponent Progress
-        const eventsChannel = supabase
-            .channel(`match_events:${matchId}`)
             .on('broadcast', { event: 'PLAYER_ANSWERED' }, (payload) => {
-                if (payload.payload?.playerId !== gameState.playerId) {
+                if (payload.payload?.playerId !== playerId) {
                     const oppOrder = payload.payload?.questionOrder || 1
                     setOpponentQuestionOrder(oppOrder)
                     if (oppOrder === questionOrderRef.current) {
@@ -274,58 +416,74 @@ export default function GameArena() {
                     }
                 }
             })
-            .subscribe()
+            .subscribe((status) => {
+                if (!isMountedRef.current) return
+                if (status === 'SUBSCRIBED') {
+                    setConnectionState((prev) => {
+                        if (prev !== 'connected') {
+                            void resyncRemoteState(false)
+                        }
+                        return 'connected'
+                    })
+                } else if (status === 'TIMED_OUT' || status === 'CLOSED') {
+                    setConnectionState('reconnecting')
+                } else if (status === 'CHANNEL_ERROR') {
+                    setConnectionState('disconnected')
+                }
+            })
 
-        eventsChannelRef.current = eventsChannel
+        arenaChannelRef.current = arenaChannel
 
-        // Mobile visibility resume listener
         const handleVisibilityChange = () => {
             if (document.visibilityState === 'visible') {
-                scoreChannel.subscribe()
-                matchChannel.subscribe()
-                eventsChannel.subscribe()
+                void resyncRemoteState(false)
             }
         }
         document.addEventListener('visibilitychange', handleVisibilityChange)
 
         return () => {
-            isMounted = false
-            scoreChannel.unsubscribe()
-            matchChannel.unsubscribe()
-            eventsChannel.unsubscribe()
+            isMountedRef.current = false
+            if (feedbackTimeoutRef.current) clearTimeout(feedbackTimeoutRef.current)
+            arenaChannel.unsubscribe()
+            arenaChannelRef.current = null
             document.removeEventListener('visibilitychange', handleVisibilityChange)
         }
-    }, [matchId])
+    }, [
+        applyRemoteArenaState,
+        cacheQuestions,
+        displayQuestion,
+        matchId,
+        navigate,
+        playerId,
+        resyncRemoteState,
+        savedGame,
+    ])
 
     // Waiting for opponent handler with forfeit countdown
     useEffect(() => {
         if (!waitingForOpponent || !matchId) return
 
-        let isSubscribed = true
+        let active = true
+        void import('./Results')
+
         const checkStatus = async () => {
+            if (!active) return
             if (matchId.startsWith('match-')) {
+                const { getLocalMatch } = await import('../lib/localDuel')
                 const lMatch = getLocalMatch(matchId)
-                if (isSubscribed && lMatch && lMatch.status === 'finished') {
-                    navigate(`/results/${matchId}`)
+                if (active && lMatch?.status === 'finished') {
+                    navigate(`/results/${matchId}`, { replace: true })
                 }
                 return
             }
-
-            const { data } = await supabase
-                .from('matches')
-                .select('status')
-                .eq('id', matchId)
-                .single()
-
-            if (isSubscribed && data && data.status === 'finished') {
-                navigate(`/results/${matchId}`)
-            }
+            await resyncRemoteState(false)
         }
 
-        checkStatus()
-        const statusInterval = setInterval(checkStatus, 1500)
+        void checkStatus()
+        const statusInterval = setInterval(() => {
+            void checkStatus()
+        }, 1500)
 
-        // 30s countdown for forfeit option
         const countdownInterval = setInterval(() => {
             setForfeitCountdown((prev) => {
                 if (prev <= 1) {
@@ -337,265 +495,286 @@ export default function GameArena() {
         }, 1000)
 
         return () => {
-            isSubscribed = false
+            active = false
             clearInterval(statusInterval)
             clearInterval(countdownInterval)
         }
-    }, [waitingForOpponent, matchId, navigate])
+    }, [waitingForOpponent, matchId, navigate, resyncRemoteState])
 
-    // Score fallback during network blips
+    // Backup resync polling whenever Realtime connection fluctuates
     useEffect(() => {
-        if (!matchId || connectionState === 'connected') return
+        if (!matchId || matchId.startsWith('match-') || connectionState === 'connected') return
 
-        const fetchScoresFallback = async () => {
-            const { data: scoresData } = await supabase
-                .from('match_scores')
-                .select('*')
-                .eq('match_id', matchId)
+        void resyncRemoteState(false)
+        const interval = setInterval(() => {
+            void resyncRemoteState(false)
+        }, 2500)
 
-            if (scoresData && gameState) {
-                let mScore = 0
-                let oScore = 0
-                let mStreak = 0
-                let oStreak = 0
-
-                scoresData.forEach((s: MatchScore) => {
-                    if (s.player_id === gameState.playerId) {
-                        mScore += s.total_points
-                        mStreak = s.current_streak
-                    } else {
-                        oScore += s.total_points
-                        oStreak = s.current_streak
-                    }
-                })
-
-                setMyScore(mScore)
-                setOpponentScore(oScore)
-                setMyStreak(mStreak)
-                setOpponentStreak(oStreak)
-            }
-        }
-
-        fetchScoresFallback()
-        const interval = setInterval(fetchScoresFallback, 3000)
         return () => clearInterval(interval)
-    }, [matchId, connectionState, gameState])
+    }, [matchId, connectionState, resyncRemoteState])
 
-    const prefetchQuestion = async (order: number) => {
-        if (!matchId || prefetchedQuestionsRef.current[order]) return
-        try {
-            const { data: matchQuestion } = await supabase
-                .from('match_questions')
-                .select('question_id, questions(id, topic, difficulty, question_text, options)')
-                .eq('match_id', matchId)
-                .eq('question_order', order)
-                .single()
+    const submitRemoteWithRetry = useCallback(
+        async (
+            question: PublicQuestion,
+            answerIndex: number,
+            timeTaken: number
+        ): Promise<SubmitAnswerResponse> => {
+            const delays = [0, 350, 900]
+            let lastErr: Error | null = null
 
-            if (matchQuestion?.questions) {
-                // @ts-ignore
-                prefetchedQuestionsRef.current[order] = matchQuestion.questions
-            }
-        } catch {
-            // Background prefetch fail safe
-        }
-    }
+            for (const waitMs of delays) {
+                if (waitMs > 0) {
+                    await new Promise((r) => setTimeout(r, waitMs))
+                }
 
-    const loadQuestion = async (order: number) => {
-        try {
-            let questionToSet: Question | null = null
-            const startTimeMs = Date.now()
+                try {
+                    const { data: rpcData, error: rpcErr } = await supabase.rpc('submit_player_answer', {
+                        p_match_id: matchId,
+                        p_player_id: playerId,
+                        p_question_id: question.id,
+                        p_selected_answer_index: answerIndex,
+                        p_time_taken_ms: timeTaken,
+                        p_player_secret: playerSecret ?? null,
+                    })
 
-            if (prefetchedQuestionsRef.current[order]) {
-                questionToSet = prefetchedQuestionsRef.current[order]
-            } else {
-                const { data: matchQuestion, error: mqError } = await supabase
-                    .from('match_questions')
-                    .select('question_id, questions(id, topic, difficulty, question_text, options)')
-                    .eq('match_id', matchId!)
-                    .eq('question_order', order)
-                    .single()
+                    if (!rpcErr && rpcData) {
+                        if (rpcData.success) {
+                            return rpcData as SubmitAnswerResponse
+                        }
+                        // Logical server rejection: do not retry blindly
+                        throw new Error(rpcData.error || 'Submission rejected by server')
+                    }
 
-                if (!mqError && matchQuestion) {
-                    // @ts-ignore
-                    questionToSet = matchQuestion.questions
-                } else {
-                    throw mqError
+                    // Transport/RPC missing fallback to Edge Function
+                    const { data: funcData, error: funcErr } = await supabase.functions.invoke('submit-answer', {
+                        body: {
+                            matchId,
+                            playerId,
+                            playerSecret,
+                            questionId: question.id,
+                            selectedAnswerIndex: answerIndex,
+                            timeTakenMs: timeTaken,
+                        },
+                    })
+
+                    if (!funcErr && funcData?.success) {
+                        return funcData as SubmitAnswerResponse
+                    }
+                    lastErr = new Error(funcData?.error || funcErr?.message || rpcErr?.message || 'Submission failed')
+                } catch (err: any) {
+                    lastErr = err instanceof Error ? err : new Error('Network error during submission')
+                    if (lastErr.message.includes('not active') || lastErr.message.includes('does not belong')) {
+                        throw lastErr
+                    }
                 }
             }
 
-            setCurrentQuestion(questionToSet)
-            setQuestionOrder(order)
-            questionOrderRef.current = order
-            setQuestionStartTime(startTimeMs)
-            setSelectedAnswer(null)
-            setIsCorrect(null)
-            setCorrectAnswerIndex(null)
-            setShowFeedback(false)
-            setOpponentAnsweredCurrent(false)
-            setFloatingScoreText(null)
-            setLoading(false)
+            throw lastErr || new Error('Unable to record your answer. Please retry.')
+        },
+        [matchId, playerId, playerSecret]
+    )
 
-            prefetchQuestion(order + 1)
-        } catch (error) {
-            console.error('Error loading question:', error)
-        }
-    }
+    const processAnswerSubmission = useCallback(
+        async (question: PublicQuestion, answerIndex: number, timeTakenMs: number) => {
+            setSubmitError(null)
+            let serverResult: SubmitAnswerResponse
 
-    const handleAnswerSelect = async (answerIndex: number) => {
-        if (submitting || selectedAnswer !== null || !currentQuestion) return
-
-        // Instant click feedback
-        playClick()
-        setSelectedAnswer(answerIndex)
-        setSubmitting(true)
-
-        const timeTaken = Math.max(0, Date.now() - questionStartTime)
-
-        // Broadcast to opponent that answer is locked in
-        if (eventsChannelRef.current) {
-            eventsChannelRef.current.send({
-                type: 'broadcast',
-                event: 'PLAYER_ANSWERED',
-                payload: {
-                    playerId: gameState?.playerId,
-                    questionOrder,
-                },
-            })
-        }
-
-        // Server-authoritative answer submission & verification
-        let serverResult: any = null
-
-        // 0. If local tavern duel
-        if (matchId?.startsWith('match-')) {
-            broadcastDuelEvent(matchId, 'PLAYER_ANSWERED', { playerId: gameState?.playerId, questionOrder })
-            serverResult = submitLocalAnswer({
-                matchId,
-                playerId: gameState?.playerId || '',
-                questionId: currentQuestion.id,
-                selectedAnswerIndex: answerIndex,
-                timeTakenMs: timeTaken,
-            })
-        }
-
-        // 1. Try atomic database RPC first
-        if (!serverResult) {
             try {
-                const { data: rpcData, error: rpcErr } = await supabase.rpc('submit_player_answer', {
-                    p_match_id: matchId,
-                    p_player_id: gameState?.playerId,
-                    p_question_id: currentQuestion.id,
-                    p_selected_answer_index: answerIndex,
-                    p_time_taken_ms: timeTaken,
-                })
-
-                if (!rpcErr && rpcData && rpcData.success) {
-                    serverResult = rpcData
-                }
-            } catch (rpcEx) {
-                console.warn('Direct RPC submit failed, calling edge function:', rpcEx)
-            }
-        }
-
-        // 2. Fallback to Edge Function
-        if (!serverResult) {
-            try {
-                const { data: funcData, error: funcErr } = await supabase.functions.invoke('submit-answer', {
-                    body: {
+                if (matchId?.startsWith('match-')) {
+                    const { submitLocalAnswer, broadcastDuelEvent } = await import('../lib/localDuel')
+                    broadcastDuelEvent(matchId, 'PLAYER_ANSWERED', {
+                        playerId,
+                        questionOrder: questionOrderRef.current,
+                    })
+                    serverResult = submitLocalAnswer({
                         matchId,
-                        playerId: gameState?.playerId,
-                        questionId: currentQuestion.id,
+                        playerId,
+                        questionId: question.id,
                         selectedAnswerIndex: answerIndex,
-                        timeTakenMs: timeTaken,
-                    },
-                })
-
-                if (!funcErr && funcData?.success) {
-                    serverResult = funcData
+                        timeTakenMs,
+                    }) as SubmitAnswerResponse
+                } else {
+                    serverResult = await submitRemoteWithRetry(question, answerIndex, timeTakenMs)
                 }
-            } catch (edgeEx) {
-                console.error('Edge Function submit error:', edgeEx)
-            }
-        }
-
-        const isAnsCorrect = Boolean(serverResult?.isCorrect)
-        const verifiedCorrectIndex = serverResult?.correctAnswerIndex ?? 0
-        const verifiedScore = serverResult?.score
-        const verifiedExplanation = serverResult?.explanation || currentQuestion.explanation
-
-        setIsCorrect(isAnsCorrect)
-        setCorrectAnswerIndex(verifiedCorrectIndex)
-        setShowFeedback(true)
-
-        if (matchId?.startsWith('match-') && verifiedScore) {
-            setMyScore((prev) => prev + (verifiedScore.totalPoints || 0))
-            setMyStreak(verifiedScore.currentStreak || 0)
-        }
-
-        if (isAnsCorrect) {
-            triggerHaptic([40, 40])
-            playCorrect()
-            const streak = verifiedScore?.currentStreak ?? (myStreak + 1)
-            if (streak >= 2) playStreak()
-
-            const totalPts = verifiedScore?.totalPoints ?? 100
-            const streakBonusText = streak >= 2 ? ` • ${getStreakText(streak)}` : ''
-            setFloatingScoreText(`+${totalPts} PTS${streakBonusText}`)
-        } else {
-            triggerHaptic([100, 50, 100])
-            playIncorrect()
-            setFloatingScoreText(answerIndex === -1 ? '⌛ TIME OUT' : '✗ INCORRECT')
-        }
-
-        // Update local explanation if provided
-        if (verifiedExplanation) {
-            setCurrentQuestion((prev) => prev ? { ...prev, explanation: verifiedExplanation } : null)
-        }
-
-        // Advance to next question or waiting room
-        setTimeout(() => {
-            if (serverResult?.matchComplete) {
-                navigate(`/results/${matchId}`)
+            } catch (err: any) {
+                setSubmitError(err?.message || 'Could not reach server. Tap retry to lock in your answer.')
+                setPendingSubmission({ answerIndex, timeTakenMs, question })
+                setSubmitting(false)
                 return
             }
 
-            const nextOrder = questionOrder + 1
-            if (nextOrder <= totalQuestions) {
-                loadQuestion(nextOrder)
-                setSubmitting(false)
-            } else {
-                setWaitingForOpponent(true)
+            if (!isMountedRef.current) return
+
+            setPendingSubmission(null)
+            const isAnsCorrect = Boolean(serverResult.isCorrect)
+            const verifiedCorrectIndex = serverResult.correctAnswerIndex ?? 0
+            const verifiedScore = serverResult.score
+            const verifiedExplanation = serverResult.explanation
+                ? decodeHtmlEntities(serverResult.explanation)
+                : question.explanation
+
+            if (serverResult.matchComplete) {
+                finishingRef.current = true
             }
-        }, 2200)
+
+            setIsCorrect(isAnsCorrect)
+            setCorrectAnswerIndex(verifiedCorrectIndex)
+            setShowFeedback(true)
+
+            if (matchId?.startsWith('match-') && verifiedScore) {
+                setMyScore((prev) => prev + (verifiedScore.totalPoints || 0))
+                setMyStreak(verifiedScore.currentStreak || 0)
+            }
+
+            if (isAnsCorrect) {
+                triggerHaptic([40, 40])
+                const streak = verifiedScore?.currentStreak ?? myStreakRef.current + 1
+                if (streak >= 2) {
+                    playStreak()
+                } else {
+                    playCorrect()
+                }
+
+                const totalPts = verifiedScore?.totalPoints ?? 100
+                const streakBonusText = streak >= 2 ? ` • ${getStreakText(streak)}` : ''
+                setFloatingScoreText(`+${totalPts} PTS${streakBonusText}`)
+            } else {
+                triggerHaptic([100, 50, 100])
+                playIncorrect()
+                setFloatingScoreText(answerIndex === -1 || serverResult.timedOut ? '⌛ TIME OUT' : '✗ INCORRECT')
+            }
+
+            if (verifiedExplanation) {
+                setCurrentQuestion((prev) => (prev ? { ...prev, explanation: verifiedExplanation } : null))
+            }
+
+            if (feedbackTimeoutRef.current) {
+                clearTimeout(feedbackTimeoutRef.current)
+            }
+
+            feedbackTimeoutRef.current = setTimeout(() => {
+                if (!isMountedRef.current) return
+
+                if (serverResult.matchComplete) {
+                    navigate(`/results/${matchId}`, { replace: true })
+                    return
+                }
+
+                const nextOrder = questionOrderRef.current + 1
+                if (nextOrder <= totalQuestionsRef.current) {
+                    displayQuestion(nextOrder, 0)
+                } else {
+                    setSubmitting(false)
+                    setWaitingForOpponent(true)
+                }
+            }, 2200)
+        },
+        [displayQuestion, matchId, navigate, playerId, submitRemoteWithRetry]
+    )
+
+    const handleAnswerSelect = useCallback(
+        (answerIndex: number) => {
+            const q = currentQuestionRef.current
+            if (submittingRef.current || selectedAnswerRef.current !== null || !q) return
+
+            playClick()
+            setSelectedAnswer(answerIndex)
+            setSubmitting(true)
+            submittingRef.current = true
+
+            const timeTaken = Math.max(0, Date.now() - questionStartTimeRef.current)
+
+            if (arenaChannelRef.current) {
+                void arenaChannelRef.current.send({
+                    type: 'broadcast',
+                    event: 'PLAYER_ANSWERED',
+                    payload: {
+                        playerId,
+                        questionOrder: questionOrderRef.current,
+                    },
+                })
+            }
+
+            void processAnswerSubmission(q, answerIndex, timeTaken)
+        },
+        [playerId, processAnswerSubmission]
+    )
+
+    const handleRetrySubmission = () => {
+        if (!pendingSubmission || submitting) return
+        setSubmitting(true)
+        submittingRef.current = true
+        void processAnswerSubmission(
+            pendingSubmission.question,
+            pendingSubmission.answerIndex,
+            pendingSubmission.timeTakenMs
+        )
     }
 
     const handleTimeout = useCallback(() => {
-        if (selectedAnswer === null && !submitting && !waitingForOpponent) {
+        if (selectedAnswerRef.current === null && !submittingRef.current && !waitingRef.current) {
             handleAnswerSelect(-1)
         }
-    }, [selectedAnswer, submitting, waitingForOpponent, handleAnswerSelect])
+    }, [handleAnswerSelect])
+
+    // Keyboard shortcuts: 1-4 and A-D for fast desktop play
+    useEffect(() => {
+        const onKeyDown = (e: KeyboardEvent) => {
+            if (e.metaKey || e.ctrlKey || e.altKey) return
+            if (submittingRef.current || showFeedbackRef.current || waitingRef.current) return
+            if (!currentQuestionRef.current) return
+
+            const key = e.key.toUpperCase()
+            const map: Record<string, number> = {
+                '1': 0, A: 0,
+                '2': 1, B: 1,
+                '3': 2, C: 2,
+                '4': 3, D: 3,
+            }
+            if (key in map && map[key] < currentQuestionRef.current.options.length) {
+                e.preventDefault()
+                handleAnswerSelect(map[key])
+            }
+        }
+        window.addEventListener('keydown', onKeyDown)
+        return () => window.removeEventListener('keydown', onKeyDown)
+    }, [handleAnswerSelect])
 
     const handleClaimForfeit = async () => {
+        if (forfeitCountdown > 0) return
+        setForfeitError(null)
         try {
-            setLoading(true)
             if (matchId?.startsWith('match-')) {
-                forfeitLocalMatch(matchId, gameState?.playerId || '')
-                navigate(`/results/${matchId}`)
+                const { forfeitLocalMatch } = await import('../lib/localDuel')
+                const res = forfeitLocalMatch(matchId, playerId, false)
+                if (!res.success) {
+                    setForfeitError(res.error || 'Cannot conclude duel yet.')
+                    return
+                }
+                navigate(`/results/${matchId}`, { replace: true })
                 return
             }
-            await supabase.rpc('forfeit_match', {
+
+            const { data, error } = await supabase.rpc('forfeit_match', {
                 p_match_id: matchId,
-                p_player_id: gameState?.playerId,
+                p_player_id: playerId,
+                p_player_secret: playerSecret ?? null,
+                p_voluntary: false,
             })
-            navigate(`/results/${matchId}`)
+
+            if (error || !data?.success) {
+                setForfeitError(data?.error || error?.message || 'Unable to conclude duel yet.')
+                return
+            }
+            navigate(`/results/${matchId}`, { replace: true })
         } catch {
-            navigate(`/results/${matchId}`)
+            setForfeitError('Network error while concluding duel.')
         }
     }
 
     if (loading) {
         return (
-            <div className="min-h-screen flex items-center justify-center">
+            <div className="min-h-[100dvh] flex items-center justify-center p-4">
                 <div className="text-center">
                     <div className="w-14 h-14 border-4 border-gold border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
                     <p className="font-serif text-parchment-muted">Preparing question scroll...</p>
@@ -604,9 +783,32 @@ export default function GameArena() {
         )
     }
 
+    if (matchAbandoned || arenaError) {
+        return (
+            <div className="min-h-[100dvh] flex items-center justify-center p-4">
+                <div className="card-parchment max-w-md w-full text-center space-y-5">
+                    <div className="text-5xl">🕯️</div>
+                    <h2 className="text-2xl font-serif font-bold text-burgundy">
+                        {matchAbandoned ? 'Duel Closed' : 'Unable to Enter Arena'}
+                    </h2>
+                    <p className="text-sm font-body text-parchment-muted">
+                        {arenaError || 'This match was abandoned or has already closed.'}
+                    </p>
+                    <button
+                        type="button"
+                        onClick={() => navigate('/')}
+                        className="btn-primary w-full"
+                    >
+                        Return to Tavern Hall
+                    </button>
+                </div>
+            </div>
+        )
+    }
+
     if (waitingForOpponent) {
         return (
-            <div className="min-h-screen p-4 md:p-8 flex flex-col items-center justify-center">
+            <div className="min-h-[100dvh] p-4 md:p-8 flex flex-col items-center justify-center">
                 <div className="max-w-xl w-full">
                     <div className="flex items-center justify-between mb-6">
                         <ConnectionStatus state={connectionState} />
@@ -625,25 +827,32 @@ export default function GameArena() {
                         <div className="w-14 h-14 border-4 border-gold border-t-transparent rounded-full animate-spin mx-auto mb-6"></div>
                         <h2 className="text-3xl font-serif font-bold mb-3 text-gold-gradient">All Scrolls Answered!</h2>
                         <p className="text-parchment-muted font-body mb-4">
-                            You've finished your questions. Waiting for <span className="text-gold-light font-serif font-bold">{opponentPlayerName}</span> to conclude...
+                            You've finished your questions. Waiting for{' '}
+                            <span className="text-gold-light font-serif font-bold">{opponentPlayerName}</span> to conclude...
                         </p>
-                        
+
                         <div className="bg-wood-darker p-4 rounded-xl text-xs font-serif text-gold border border-gold/30 mb-6">
                             📜 Live scores update in real-time. Redirecting to victory results automatically!
                         </div>
 
-                        {/* Forfeit and Emergency Exit Controls */}
                         <div className="pt-4 border-t border-gold/20 flex flex-col items-center gap-3">
                             <p className="text-xs font-serif text-parchment-muted">
                                 {forfeitCountdown > 0
                                     ? `Opponent grace period: ${forfeitCountdown}s remaining`
-                                    : 'Opponent inactive. You may conclude the match now.'}
+                                    : 'Opponent grace period elapsed. You may conclude the match now.'}
                             </p>
+                            {forfeitError && (
+                                <p className="text-xs font-serif text-rose-300">{forfeitError}</p>
+                            )}
                             <button
+                                type="button"
                                 onClick={handleClaimForfeit}
-                                className="btn-primary text-xs py-2 px-4 flex items-center gap-2"
+                                disabled={forfeitCountdown > 0}
+                                className="btn-primary text-xs py-2.5 px-5 flex items-center gap-2"
                             >
-                                ⚡ Conclude Duel & View Results
+                                {forfeitCountdown > 0
+                                    ? `⏳ Conclude Available in ${forfeitCountdown}s`
+                                    : '⚡ Conclude Duel & View Results'}
                             </button>
                         </div>
                     </div>
@@ -655,12 +864,16 @@ export default function GameArena() {
     if (!currentQuestion) return null
 
     return (
-        <div className="min-h-screen p-4 md:p-8 relative">
+        <div className="min-h-[100dvh] p-4 md:p-8 relative">
             {/* Floating Connection Fluctuation Banner */}
             {connectionState !== 'connected' && (
-                <div className="fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-amber-900/90 text-amber-200 border border-amber-500/50 px-4 py-2 rounded-full text-xs font-serif shadow-lg animate-pulse flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-amber-400"></span>
-                    Network fluctuating - scores auto-syncing via backup link...
+                <div
+                    role="status"
+                    aria-live="polite"
+                    className="fixed top-4 left-1/2 -translate-x-1/2 z-50 bg-amber-900/95 text-amber-100 border border-amber-500/60 px-4 py-2 rounded-full text-xs font-serif shadow-lg flex items-center gap-2"
+                >
+                    <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse"></span>
+                    Network fluctuating — scores auto-syncing via backup link
                 </div>
             )}
 
@@ -677,6 +890,7 @@ export default function GameArena() {
                     </div>
                     <div className="flex items-center gap-3">
                         <button
+                            type="button"
                             onClick={() => setMuted(toggleAudioMute())}
                             className="px-2.5 py-1 rounded-lg bg-wood-medium/70 text-gold hover:text-gold-light border border-gold/40 text-xs font-serif transition-colors flex items-center gap-1 shadow-sm"
                             title={muted ? 'Unmute Sound' : 'Mute Sound'}
@@ -710,25 +924,36 @@ export default function GameArena() {
                 />
 
                 {/* Timer */}
-                <div className="flex justify-center mb-6">
+                <div className="flex justify-center mb-5">
                     <Timer
                         key={questionOrder}
                         duration={timePerQuestion}
                         startTime={questionStartTime}
                         onTimeout={handleTimeout}
-                        paused={showFeedback}
+                        paused={showFeedback || Boolean(submitError)}
                     />
                 </div>
 
                 {/* Question Scroll Card */}
-                <div className={`card-parchment mb-6 animate-scale-in transition-all duration-300 relative ${
-                    showFeedback ? (isCorrect ? 'border-forest/60 ring-2 ring-forest/30' : 'border-burgundy/60 ring-2 ring-burgundy/30') : ''
-                }`}>
+                <div
+                    className={`card-parchment mb-6 animate-scale-in transition-all duration-300 relative ${
+                        showFeedback
+                            ? isCorrect
+                                ? 'border-forest/60 ring-2 ring-forest/30'
+                                : 'border-burgundy/60 ring-2 ring-burgundy/30'
+                            : ''
+                    }`}
+                >
                     {/* Floating Score Combat Text Popups */}
                     {floatingScoreText && (
-                        <div className={`absolute top-3 right-4 px-3 py-1 rounded-full text-xs font-serif font-bold shadow-lg animate-bounce z-20 ${
-                            isCorrect ? 'bg-forest text-parchment border border-emerald-400' : 'bg-burgundy text-parchment border border-rose-400'
-                        }`}>
+                        <div
+                            aria-live="polite"
+                            className={`absolute top-3 right-4 px-3 py-1 rounded-full text-xs font-serif font-bold shadow-lg z-20 ${
+                                isCorrect
+                                    ? 'bg-forest text-parchment border border-emerald-400'
+                                    : 'bg-burgundy text-parchment border border-rose-400'
+                            }`}
+                        >
                             {floatingScoreText}
                         </div>
                     )}
@@ -737,14 +962,28 @@ export default function GameArena() {
                         {currentQuestion.topic} • {currentQuestion.difficulty}
                     </div>
                     <h2 className="text-lg sm:text-2xl md:text-3xl font-serif font-bold mb-4 sm:mb-8 text-center text-parchment-text leading-snug">
-                        {decodeHtmlEntities(currentQuestion.question_text)}
+                        {currentQuestion.question_text}
                     </h2>
+
+                    {/* Retry Banner on Submission Network Failure */}
+                    {submitError && pendingSubmission && (
+                        <div className="mb-4 p-3 rounded-xl bg-burgundy/10 border border-burgundy/40 text-burgundy text-xs font-serif flex items-center justify-between gap-3">
+                            <span>{submitError}</span>
+                            <button
+                                type="button"
+                                onClick={handleRetrySubmission}
+                                className="btn-primary py-1.5 px-3 text-xs flex-shrink-0"
+                            >
+                                Retry Answer
+                            </button>
+                        </div>
+                    )}
 
                     {/* Wooden Option Tile Buttons */}
                     <div className="space-y-3">
                         {currentQuestion.options.map((option, index) => {
                             const isSelected = selectedAnswer === index
-                            const isThisCorrect = correctAnswerIndex === index
+                            const isThisCorrect = showFeedback && correctAnswerIndex === index
                             const isThisWrong = showFeedback && isSelected && !isCorrect
 
                             let buttonClass = 'answer-btn'
@@ -761,9 +1000,10 @@ export default function GameArena() {
                             return (
                                 <button
                                     key={index}
+                                    type="button"
                                     id={`arena-option-${index}`}
                                     onClick={() => handleAnswerSelect(index)}
-                                    disabled={submitting || showFeedback}
+                                    disabled={submitting || showFeedback || selectedAnswer !== null}
                                     className={buttonClass}
                                 >
                                     <div className="flex items-center gap-3 w-full">
@@ -771,10 +1011,10 @@ export default function GameArena() {
                                             {String.fromCharCode(65 + index)}
                                         </div>
                                         <div className="flex-1 text-left font-body text-sm sm:text-base">
-                                            {decodeHtmlEntities(option)}
+                                            {option}
                                         </div>
-                                        {showFeedback && isThisCorrect && <span className="text-forest font-bold text-base">✓</span>}
-                                        {showFeedback && isThisWrong && <span className="text-burgundy font-bold text-base">✗</span>}
+                                        {isThisCorrect && <span className="text-emerald-300 font-bold text-base">✓</span>}
+                                        {isThisWrong && <span className="text-rose-300 font-bold text-base">✗</span>}
                                     </div>
                                 </button>
                             )
@@ -783,20 +1023,20 @@ export default function GameArena() {
 
                     {/* Feedback Explanation */}
                     {showFeedback && (
-                        <div className="mt-6 animate-slide-up">
+                        <div className="mt-6 animate-slide-up" aria-live="polite">
                             <div
                                 className={`p-4 rounded-xl border-2 ${
                                     isCorrect
-                                        ? 'bg-forest/10 border-forest text-forest'
-                                        : 'bg-burgundy/10 border-burgundy text-burgundy'
+                                        ? 'bg-forest/15 border-forest text-forest'
+                                        : 'bg-burgundy/15 border-burgundy text-burgundy'
                                 }`}
                             >
                                 <div className="font-serif font-bold text-base mb-1">
                                     {isCorrect ? '✓ Excellent! Correct Answer.' : '✗ Incorrect Choice'}
                                 </div>
                                 {currentQuestion.explanation && (
-                                    <div className="text-xs font-body text-parchment-muted leading-relaxed">
-                                        {decodeHtmlEntities(currentQuestion.explanation)}
+                                    <div className="text-xs font-body text-parchment-text leading-relaxed">
+                                        {currentQuestion.explanation}
                                     </div>
                                 )}
                             </div>

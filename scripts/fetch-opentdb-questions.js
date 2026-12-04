@@ -15,30 +15,26 @@ const CATEGORY_MAP = [
 
 const DIFFICULTIES = ['easy', 'medium', 'hard']
 
+const NAMED_ENTITIES = {
+  quot: '"', apos: "'", amp: '&', lt: '<', gt: '>', nbsp: ' ', deg: '°',
+  eacute: 'é', Eacute: 'É', egrave: 'è', Egrave: 'È', ecirc: 'ê', euml: 'ë', Euml: 'Ë',
+  aacute: 'á', Aacute: 'Á', agrave: 'à', acirc: 'â', auml: 'ä', Auml: 'Ä', aring: 'å', Aring: 'Å', aelig: 'æ', AElig: 'Æ',
+  iacute: 'í', Iacute: 'Í', igrave: 'ì', icirc: 'î', iuml: 'ï', Iuml: 'Ï',
+  oacute: 'ó', Oacute: 'Ó', ograve: 'ò', ocirc: 'ô', ouml: 'ö', Ouml: 'Ö', oslash: 'ø', Oslash: 'Ø',
+  uacute: 'ú', Uacute: 'Ú', ugrave: 'ù', ucirc: 'û', uuml: 'ü', Uuml: 'Ü',
+  ntilde: 'ñ', Ntilde: 'Ñ', ccedil: 'ç', Ccedil: 'Ç', szlig: 'ß', micro: 'µ',
+  shy: '', hellip: '…', rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', ndash: '–', mdash: '—',
+  copy: '©', reg: '®', trade: '™', euro: '€', pound: '£', yen: '¥', cent: '¢', times: '×', divide: '÷',
+}
+
 function decodeHTMLEntities(text) {
   if (!text) return ''
   return text
-    .replace(/&quot;/g, '"')
-    .replace(/&#039;/g, "'")
-    .replace(/&apos;/g, "'")
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&deg;/g, '°')
-    .replace(/&eacute;/g, 'é')
-    .replace(/&egrave;/g, 'è')
-    .replace(/&aacute;/g, 'á')
-    .replace(/&ntilde;/g, 'ñ')
-    .replace(/&oacute;/g, 'ó')
-    .replace(/&uuml;/g, 'ü')
-    .replace(/&shy;/g, '')
-    .replace(/&hellip;/g, '…')
-    .replace(/&rsquo;/g, "'")
-    .replace(/&lsquo;/g, "'")
-    .replace(/&rdquo;/g, '"')
-    .replace(/&ldquo;/g, '"')
-    .replace(/&ndash;/g, '–')
-    .replace(/&mdash;/g, '—')
+    .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+    .replace(/&([a-zA-Z]+);/g, (match, name) =>
+      Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, name) ? NAMED_ENTITIES[name] : match
+    )
 }
 
 function escapeSQL(text) {
@@ -48,33 +44,40 @@ function escapeSQL(text) {
 const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
 async function fetchCategoryQuestions(categoryId, difficulty, retries = 3) {
-  const url = `https://opentdb.com/api.php?amount=30&category=${categoryId}&difficulty=${difficulty}&type=multiple`
-  console.log(`Fetching category ${categoryId} (${difficulty})...`)
-  
-  for (let attempt = 1; attempt <= retries; attempt++) {
-    try {
-      const res = await fetch(url)
-      if (res.status === 429 || res.status === 503) {
-        console.warn(`Rate limited (attempt ${attempt}/${retries}). Waiting 6 seconds...`)
-        await delay(6000)
-        continue
-      }
-      if (!res.ok) {
-        console.warn(`HTTP error ${res.status}: ${res.statusText}`)
+  for (const amount of [30, 20, 15, 10]) {
+    const url = `https://opentdb.com/api.php?amount=${amount}&category=${categoryId}&difficulty=${difficulty}&type=multiple`
+    console.log(`Fetching category ${categoryId} (${difficulty}, amount=${amount})...`)
+
+    for (let attempt = 1; attempt <= retries; attempt++) {
+      try {
+        const res = await fetch(url, { signal: AbortSignal.timeout(8000) })
+        if (res.status === 429 || res.status === 503) {
+          console.warn(`Rate limited (attempt ${attempt}/${retries}). Waiting 6 seconds...`)
+          await delay(6000)
+          continue
+        }
+        if (!res.ok) {
+          console.warn(`HTTP error ${res.status}: ${res.statusText}`)
+          return []
+        }
+        const data = await res.json()
+        if (data.response_code === 0 && data.results) {
+          return data.results
+        }
+        if (data.response_code === 1) {
+          console.warn(`Insufficient results for amount=${amount}; trying smaller batch...`)
+          break
+        }
+        if (data.response_code === 5) {
+          console.warn('Rate limited by OpenTDB (code 5). Waiting 6s...')
+          await delay(6000)
+          continue
+        }
         return []
+      } catch (err) {
+        console.error(`Fetch error (attempt ${attempt}):`, err.message)
+        await delay(3000)
       }
-      const data = await res.json()
-      if (data.response_code === 0 && data.results) {
-        return data.results
-      } else if (data.response_code === 5) {
-        console.warn(`Rate limited by OpenTDB (code 5). Waiting 6s...`)
-        await delay(6000)
-        continue
-      }
-      return []
-    } catch (err) {
-      console.error(`Fetch error (attempt ${attempt}):`, err.message)
-      await delay(3000)
     }
   }
   return []
@@ -93,14 +96,14 @@ async function main() {
     for (const catId of group.categoryIds) {
       for (const diff of DIFFICULTIES) {
         const rawList = await fetchCategoryQuestions(catId, diff)
-        
+
         for (const item of rawList) {
           const qText = decodeHTMLEntities(item.question).trim()
           if (!qText || questionTextsSeen.has(qText.toLowerCase())) continue
           questionTextsSeen.add(qText.toLowerCase())
 
           const correctAns = decodeHTMLEntities(item.correct_answer).trim()
-          const incorrects = item.incorrect_answers.map(a => decodeHTMLEntities(a).trim())
+          const incorrects = item.incorrect_answers.map((a) => decodeHTMLEntities(a).trim())
 
           const options = [correctAns, ...incorrects]
           for (let i = options.length - 1; i > 0; i--) {
@@ -136,8 +139,8 @@ async function main() {
   for (let i = 0; i < allQuestions.length; i += chunkSize) {
     const chunk = allQuestions.slice(i, i + chunkSize)
     sqlContent += `INSERT INTO questions (topic, difficulty, question_text, options, correct_answer_index, explanation) VALUES\n`
-    
-    const rows = chunk.map(q => {
+
+    const rows = chunk.map((q) => {
       const topic = escapeSQL(q.topic)
       const diff = q.difficulty
       const qText = escapeSQL(q.questionText)

@@ -8,6 +8,7 @@
     color: #2C1B10;
     font-family: Lora, Georgia, serif;
     @apply antialiased;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
     background-image:
       radial-gradient(circle at 50% 0%, rgba(212, 175, 55, 0.08) 0%, transparent 60%),
       radial-gradient(circle at 50% 100%, rgba(42, 26, 16, 0.9) 0%, transparent 80%);
@@ -22,13 +23,25 @@
     font-family: Cinzel, Georgia, serif;
     @apply tracking-wide;
   }
+
+  button,
+  a,
+  input,
+  select {
+    touch-action: manipulation;
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  select:focus-visible {
+    outline: 2px solid #D4AF37;
+    outline-offset: 2px;
+  }
 }
 
 @layer components {
-
   /* Vintage Engraved Wooden Button Styles */
-  .btn-primary,
-  .btn-wood {
+  .btn-primary {
     font-family: Cinzel, Georgia, serif;
     background-image: linear-gradient(to bottom, #5A3A23, #3E2718);
     border: 2px solid rgba(212, 175, 55, 0.6);
@@ -37,27 +50,12 @@
     @apply px-6 py-3 rounded-xl font-bold tracking-wide transition-all duration-200 active:translate-y-[2px] active:shadow-none disabled:opacity-50 disabled:cursor-not-allowed disabled:transform-none;
   }
 
-  .btn-primary:hover,
-  .btn-wood:hover {
-    background-image: linear-gradient(to bottom, #5A3A23, #2A1A10);
-    border-color: #D4AF37;
-    color: #FFFFFF;
-  }
-
-  .btn-secondary,
-  .btn-wood-secondary {
+  .btn-secondary {
     font-family: Cinzel, Georgia, serif;
-    background-color: rgba(232, 219, 201, 0.8);
+    background-color: rgba(232, 219, 201, 0.85);
     border: 2px solid rgba(62, 39, 24, 0.6);
     color: #2A1A10;
     @apply px-6 py-3 rounded-xl font-semibold shadow-sm transition-all duration-200 active:translate-y-[2px] disabled:opacity-50 disabled:cursor-not-allowed;
-  }
-
-  .btn-secondary:hover,
-  .btn-wood-secondary:hover {
-    background-color: #F5ECE0;
-    border-color: #3E2718;
-    color: #1C120B;
   }
 
   /* Parchment Paper Card Styles */
@@ -70,11 +68,6 @@
     @apply rounded-2xl p-6 md:p-8 relative overflow-hidden;
   }
 
-  .card-glow {
-    border-color: rgba(212, 175, 55, 0.5);
-    @apply card animate-glow;
-  }
-
   /* Wooden Framed Panel */
   .wood-panel {
     background-color: #2A1A10;
@@ -83,10 +76,11 @@
     @apply rounded-2xl p-6 shadow-xl;
   }
 
-  /* Input styles */
+  /* Input styles (16px minimum prevents iOS Safari auto-zoom) */
   .input {
     font-family: Lora, Georgia, serif;
-    background-color: rgba(232, 219, 201, 0.6);
+    font-size: 1rem;
+    background-color: rgba(232, 219, 201, 0.65);
     color: #2C1B10;
     border: 2px solid #D8C7B0;
     @apply w-full px-4 py-3 rounded-xl transition-all duration-200 shadow-inner;
@@ -102,28 +96,7 @@
     outline: none;
   }
 
-  /* Metallic & Wood Badges */
-  .badge {
-    font-family: Cinzel, Georgia, serif;
-    @apply px-3 py-1 rounded-full text-xs font-semibold border tracking-wider uppercase;
-  }
-
-  .badge-gold {
-    background-color: rgba(42, 26, 16, 0.9);
-    color: #D4AF37;
-    border-color: rgba(212, 175, 55, 0.6);
-    @apply shadow-sm;
-  }
-
-  .badge-wood {
-    background-color: #3E2718;
-    color: #E8DBC9;
-    border-color: #5A3A23;
-    @apply shadow-sm;
-  }
-
   /* Gradient text */
-  .text-gradient,
   .text-gold-gradient {
     background-image: linear-gradient(to bottom, #F3E5AB, #D4AF37, #AA820A);
     -webkit-background-clip: text;
@@ -132,27 +105,14 @@
     @apply drop-shadow-sm;
   }
 
-  /* Glass morphism with warm tone */
-  .glass {
-    background-color: rgba(42, 26, 16, 0.7);
-    color: #F5ECE0;
-    border: 1px solid rgba(212, 175, 55, 0.2);
-    @apply backdrop-blur-md;
-  }
-
   /* Engraved Wooden Answer Button */
   .answer-btn {
     font-family: Lora, Georgia, serif;
     background-color: #2A1A10;
     color: #F5ECE0;
-    border: 2px solid rgba(90, 58, 35, 0.6);
-    box-shadow: 0 4px 0 #2A1A10, inset 0 1px 0 rgba(255, 255, 255, 0.2);
+    border: 2px solid rgba(90, 58, 35, 0.7);
+    box-shadow: 0 4px 0 #1C120B, inset 0 1px 0 rgba(255, 255, 255, 0.16);
     @apply w-full p-4 rounded-xl text-left font-medium transition-all duration-200 active:scale-[0.99] disabled:cursor-not-allowed;
-  }
-
-  .answer-btn:hover {
-    border-color: #D4AF37;
-    background-color: #3E2718;
   }
 
   .answer-btn-selected {
@@ -162,18 +122,40 @@
     box-shadow: 0 0 20px rgba(212, 175, 55, 0.3);
   }
 
+  /* High-contrast solid tavern feedback backgrounds (>8:1 contrast ratio) */
   .answer-btn-correct {
-    background-color: rgba(45, 106, 55, 0.2);
+    background-color: #1B4D24;
     color: #E8F5E9;
-    border-color: #2D6A37;
-    @apply font-semibold animate-pulse-slow;
+    border-color: #34D399;
+    box-shadow: 0 0 16px rgba(45, 106, 55, 0.45);
+    @apply font-semibold;
   }
 
   .answer-btn-incorrect {
-    background-color: rgba(139, 38, 29, 0.2);
+    background-color: #5C1710;
     color: #FFEBEE;
-    border-color: #8B261D;
+    border-color: #FB7185;
+    box-shadow: 0 0 14px rgba(139, 38, 29, 0.4);
     @apply font-semibold;
+  }
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-primary:not(:disabled):hover {
+    background-image: linear-gradient(to bottom, #5A3A23, #2A1A10);
+    border-color: #D4AF37;
+    color: #FFFFFF;
+  }
+
+  .btn-secondary:not(:disabled):hover {
+    background-color: #F5ECE0;
+    border-color: #3E2718;
+    color: #1C120B;
+  }
+
+  .answer-btn:not(:disabled):hover {
+    border-color: #D4AF37;
+    background-color: #3E2718;
   }
 }
 
@@ -194,21 +176,4 @@
 
 ::-webkit-scrollbar-thumb:hover {
   background: #D4AF37;
-}
-
-/* Animations */
-@keyframes confetti {
-  0% {
-    transform: translateY(0) rotate(0deg);
-    opacity: 1;
-  }
-
-  100% {
-    transform: translateY(-100vh) rotate(720deg);
-    opacity: 0;
-  }
-}
-
-.confetti {
-  animation: confetti 3s ease-out forwards;
 }

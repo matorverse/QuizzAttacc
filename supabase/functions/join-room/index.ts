@@ -6,35 +6,26 @@ const corsHeaders = {
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
 }
 
-function decodeEntities(text: string) {
+const NAMED_ENTITIES: Record<string, string> = {
+    quot: '"', apos: "'", amp: '&', lt: '<', gt: '>', nbsp: ' ', deg: '°',
+    eacute: 'é', Eacute: 'É', egrave: 'è', Egrave: 'È', ecirc: 'ê', euml: 'ë', Euml: 'Ë',
+    aacute: 'á', Aacute: 'Á', agrave: 'à', acirc: 'â', auml: 'ä', Auml: 'Ä', aring: 'å', Aring: 'Å', aelig: 'æ', AElig: 'Æ',
+    iacute: 'í', Iacute: 'Í', igrave: 'ì', icirc: 'î', iuml: 'ï', Iuml: 'Ï',
+    oacute: 'ó', Oacute: 'Ó', ograve: 'ò', ocirc: 'ô', ouml: 'ö', Ouml: 'Ö', oslash: 'ø', Oslash: 'Ø',
+    uacute: 'ú', Uacute: 'Ú', ugrave: 'ù', ucirc: 'û', uuml: 'ü', Uuml: 'Ü',
+    ntilde: 'ñ', Ntilde: 'Ñ', ccedil: 'ç', Ccedil: 'Ç', szlig: 'ß', micro: 'µ',
+    shy: '', hellip: '…', rsquo: "'", lsquo: "'", rdquo: '"', ldquo: '"', ndash: '–', mdash: '—',
+    copy: '©', reg: '®', trade: '™', euro: '€', pound: '£', yen: '¥', cent: '¢', times: '×', divide: '÷',
+}
+
+function decodeEntities(text: string): string {
     if (!text) return ''
     return text
-        .replace(/&quot;/g, '"')
-        .replace(/&#039;/g, "'")
-        .replace(/&#39;/g, "'")
-        .replace(/&#x27;/g, "'")
-        .replace(/&apos;/g, "'")
-        .replace(/&amp;/g, '&')
-        .replace(/&lt;/g, '<')
-        .replace(/&gt;/g, '>')
-        .replace(/&deg;/g, '°')
-        .replace(/&eacute;/g, 'é')
-        .replace(/&egrave;/g, 'è')
-        .replace(/&aacute;/g, 'á')
-        .replace(/&ntilde;/g, 'ñ')
-        .replace(/&oacute;/g, 'ó')
-        .replace(/&uuml;/g, 'ü')
-        .replace(/&ouml;/g, 'ö')
-        .replace(/&auml;/g, 'ä')
-        .replace(/&shy;/g, '')
-        .replace(/&hellip;/g, '…')
-        .replace(/&rsquo;/g, "'")
-        .replace(/&lsquo;/g, "'")
-        .replace(/&rdquo;/g, '"')
-        .replace(/&ldquo;/g, '"')
-        .replace(/&ndash;/g, '–')
-        .replace(/&mdash;/g, '—')
-        .replace(/&#(\d+);/g, (_, dec) => String.fromCharCode(dec))
+        .replace(/&#(\d+);/g, (_, dec) => String.fromCodePoint(Number(dec)))
+        .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) => String.fromCodePoint(parseInt(hex, 16)))
+        .replace(/&([a-zA-Z]+);/g, (match, name) =>
+            Object.prototype.hasOwnProperty.call(NAMED_ENTITIES, name) ? NAMED_ENTITIES[name] : match
+        )
 }
 
 const OPENTDB_CATEGORY_IDS: Record<string, number> = {
@@ -45,51 +36,52 @@ const OPENTDB_CATEGORY_IDS: Record<string, number> = {
     'Sports': 21,
 }
 
-async function fetchAndSaveOpenTDBQuestions(supabaseClient: any, topic: string, difficulty: string, amount: number = 15) {
+async function fetchAndSaveOpenTDBQuestions(serviceClient: any, topic: string, difficulty: string) {
     const catId = OPENTDB_CATEGORY_IDS[topic] || 9
-    const url = `https://opentdb.com/api.php?amount=${amount}&category=${catId}&difficulty=${difficulty}&type=multiple`
-    try {
-        const res = await fetch(url)
-        if (!res.ok) return []
-        const data = await res.json()
-        if (data.response_code !== 0 || !data.results) return []
-
-        const newQuestions = []
-        for (const item of data.results) {
-            const qText = decodeEntities(item.question).trim()
-            const correctAns = decodeEntities(item.correct_answer).trim()
-            const incorrects = item.incorrect_answers.map((a: string) => decodeEntities(a).trim())
-
-            const options = [correctAns, ...incorrects]
-            for (let i = options.length - 1; i > 0; i--) {
-                const j = Math.floor(Math.random() * (i + 1))
-                ;[options[i], options[j]] = [options[j], options[i]]
+    for (const amount of [15, 10, 5]) {
+        const url = `https://opentdb.com/api.php?amount=${amount}&category=${catId}&difficulty=${difficulty}&type=multiple`
+        try {
+            const res = await fetch(url, { signal: AbortSignal.timeout(3500) })
+            if (!res.ok) continue
+            const data = await res.json()
+            if (data.response_code !== 0 || !Array.isArray(data.results) || data.results.length === 0) {
+                continue
             }
 
-            const correctIndex = options.indexOf(correctAns)
+            const newQuestions = data.results
+                .map((item: any) => {
+                    const qText = decodeEntities(item.question).trim()
+                    const correctAns = decodeEntities(item.correct_answer).trim()
+                    const incorrects = (item.incorrect_answers || []).map((a: string) => decodeEntities(a).trim())
+                    const options = [correctAns, ...incorrects]
+                    for (let i = options.length - 1; i > 0; i--) {
+                        const j = Math.floor(Math.random() * (i + 1))
+                        ;[options[i], options[j]] = [options[j], options[i]]
+                    }
+                    return {
+                        topic,
+                        difficulty,
+                        question_text: qText,
+                        options,
+                        correct_answer_index: options.indexOf(correctAns),
+                        explanation: `${correctAns} is the correct answer.`,
+                    }
+                })
+                .filter((q: any) => q.question_text.length >= 10 && q.options.length === 4 && q.correct_answer_index >= 0)
 
-            newQuestions.push({
-                topic,
-                difficulty,
-                question_text: qText,
-                options,
-                correct_answer_index: correctIndex,
-                explanation: `${correctAns} is the correct answer.`,
-            })
-        }
+            if (newQuestions.length === 0) continue
 
-        if (newQuestions.length > 0) {
-            const { data: inserted, error } = await supabaseClient
+            const { data: inserted } = await serviceClient
                 .from('questions')
                 .insert(newQuestions)
                 .select('id')
 
-            if (!error && inserted) {
+            if (inserted && inserted.length > 0) {
                 return inserted
             }
+        } catch (err) {
+            console.error('Dynamic OpenTDB fetch error:', err)
         }
-    } catch (e) {
-        console.error('Failed to fetch from OpenTDB:', e)
     }
     return []
 }
@@ -100,237 +92,67 @@ serve(async (req) => {
     }
 
     try {
-        const supabaseClient = createClient(
-            Deno.env.get('SUPABASE_URL') ?? '',
-            Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? Deno.env.get('SUPABASE_ANON_KEY') ?? '',
-        )
+        const supabaseUrl = Deno.env.get('SUPABASE_URL') ?? ''
+        const supabaseAnonKey = Deno.env.get('SUPABASE_ANON_KEY') ?? ''
+        const serviceRoleKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+        const authHeader = req.headers.get('Authorization')
 
-        const { displayName, roomCode } = await req.json()
+        const userClient = createClient(supabaseUrl, supabaseAnonKey, {
+            global: {
+                headers: authHeader ? { Authorization: authHeader } : {},
+            },
+        })
 
-        if (!displayName || displayName.length < 2 || displayName.length > 30) {
+        const body = await req.json()
+        const displayName = typeof body.displayName === 'string' ? body.displayName.trim() : ''
+        const cleanCode = typeof body.roomCode === 'string'
+            ? body.roomCode.replace(/[^A-Za-z0-9]/g, '').toUpperCase()
+            : ''
+        const playerId = body.playerId ?? null
+        const playerSecret = body.playerSecret ?? null
+
+        if (displayName.length < 2 || displayName.length > 30) {
             throw new Error('Display name must be 2-30 characters')
         }
 
-        if (!roomCode || roomCode.length !== 6) {
+        if (cleanCode.length !== 6) {
             throw new Error('Room code must be 6 characters')
         }
 
-        const normalizedCode = roomCode.toUpperCase()
-
-        // Resolve Auth User from Bearer token
-        const authHeader = req.headers.get('Authorization')
-        let user = null
-        if (authHeader && authHeader.startsWith('Bearer ')) {
-            const token = authHeader.replace('Bearer ', '').trim()
-            if (token) {
-                const { data: userData } = await supabaseClient.auth.getUser(token)
-                user = userData?.user || null
-            }
+        const rpcParams = {
+            p_room_code: cleanCode,
+            p_display_name: displayName,
+            p_player_id: playerId,
+            p_player_secret: playerSecret,
         }
 
-        let playerId: string
+        let { data: rpcRes, error: rpcErr } = await userClient.rpc('join_and_setup_match', rpcParams)
 
-        if (user) {
-            const { data: existingPlayer } = await supabaseClient
-                .from('players')
-                .select('id')
-                .eq('auth_id', user.id)
-                .maybeSingle()
-
-            if (existingPlayer) {
-                playerId = existingPlayer.id
-                await supabaseClient
-                    .from('players')
-                    .update({ display_name: displayName })
-                    .eq('id', playerId)
-            } else {
-                const { data: newPlayer, error: playerError } = await supabaseClient
-                    .from('players')
-                    .insert({ display_name: displayName, auth_id: user.id })
-                    .select('id')
-                    .single()
-
-                if (playerError) throw playerError
-                playerId = newPlayer.id
-            }
-        } else {
-            const { data: newPlayer, error: playerError } = await supabaseClient
-                .from('players')
-                .insert({ display_name: displayName })
-                .select('id')
-                .single()
-
-            if (playerError) throw playerError
-            playerId = newPlayer.id
+        // If DB has insufficient questions on an unseeded instance, dynamically seed from OpenTDB & retry once
+        if (!rpcErr && rpcRes?.code === 'INSUFFICIENT_QUESTIONS' && serviceRoleKey) {
+            const serviceClient = createClient(supabaseUrl, serviceRoleKey)
+            await fetchAndSaveOpenTDBQuestions(
+                serviceClient,
+                rpcRes.topic || 'General Knowledge',
+                rpcRes.difficulty || 'medium'
+            )
+            const retry = await userClient.rpc('join_and_setup_match', rpcParams)
+            rpcRes = retry.data
+            rpcErr = retry.error
         }
 
-        const { data: room, error: roomError } = await supabaseClient
-            .from('rooms')
-            .select('*')
-            .eq('code', normalizedCode)
-            .single()
-
-        if (roomError || !room) {
-            throw new Error('Room not found')
+        if (rpcErr) throw rpcErr
+        if (!rpcRes?.success) {
+            throw new Error(rpcRes?.error || 'Failed to join room')
         }
 
-        if (new Date(room.expires_at) < new Date()) {
-            throw new Error('Room has expired')
-        }
-
-        const { data: match, error: matchError } = await supabaseClient
-            .from('matches')
-            .select('*')
-            .eq('room_id', room.id)
-            .single()
-
-        if (matchError || !match) {
-            throw new Error('Match not found')
-        }
-
-        if (match.status !== 'waiting') {
-            throw new Error(`Cannot join: match is ${match.status}`)
-        }
-
-        if (match.player2_id) {
-            throw new Error('Room is full')
-        }
-
-        if (match.player1_id === playerId) {
-            throw new Error('You are already in this room as host')
-        }
-
-        // Try atomic Stored Procedure first
-        try {
-            const { data: rpcRes, error: rpcErr } = await supabaseClient.rpc('join_and_setup_match', {
-                p_match_id: match.id,
-                p_player2_id: playerId,
-            })
-            if (!rpcErr && rpcRes && rpcRes.success) {
-                return new Response(
-                    JSON.stringify(rpcRes),
-                    {
-                        headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-                        status: 200,
-                    }
-                )
-            }
-        } catch (rpcEx) {
-            console.warn('RPC join_and_setup_match unavailable, using manual assignment:', rpcEx)
-        }
-
-        const { error: updateError } = await supabaseClient
-            .from('matches')
-            .update({
-                player2_id: playerId,
-                status: 'active',
-                started_at: new Date().toISOString(),
-                updated_at: new Date().toISOString(),
-            })
-            .eq('id', match.id)
-
-        if (updateError) throw updateError
-
-        // Resolve Question Pool with multi-tier fallback
-        const { data: exactQuestions } = await supabaseClient
-            .from('questions')
-            .select('id')
-            .eq('topic', room.topic)
-            .eq('difficulty', room.difficulty)
-
-        let pool = exactQuestions || []
-
-        if (pool.length < room.question_count) {
-            const { data: topicQuestions } = await supabaseClient
-                .from('questions')
-                .select('id')
-                .eq('topic', room.topic)
-
-            if (topicQuestions && topicQuestions.length > 0) {
-                const existingIds = new Set(pool.map((q) => q.id))
-                const extraQuestions = topicQuestions.filter((q) => !existingIds.has(q.id))
-                pool = [...pool, ...extraQuestions]
-            }
-        }
-
-        if (pool.length < room.question_count) {
-            const { data: allQuestions } = await supabaseClient
-                .from('questions')
-                .select('id')
-
-            if (allQuestions && allQuestions.length > 0) {
-                const existingIds = new Set(pool.map((q) => q.id))
-                const extraQuestions = allQuestions.filter((q) => !existingIds.has(q.id))
-                pool = [...pool, ...extraQuestions]
-            }
-        }
-
-        if (pool.length < room.question_count) {
-            // As a last resort, dynamically fetch from OpenTDB
-            const fetched = await fetchAndSaveOpenTDBQuestions(supabaseClient, room.topic, room.difficulty, 15)
-            if (fetched && fetched.length > 0) {
-                const existingIds = new Set(pool.map((q) => q.id))
-                const newItems = fetched.filter((q: any) => !existingIds.has(q.id))
-                pool = [...pool, ...newItems]
-            }
-        }
-
-        if (pool.length < room.question_count) {
-            throw new Error(`Not enough questions available (required ${room.question_count}, found ${pool.length})`)
-        }
-
-        // Fisher-Yates Shuffle
-        const shuffled = [...pool]
-        for (let i = shuffled.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1))
-            ;[shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]]
-        }
-
-        const selectedQuestions = shuffled.slice(0, room.question_count)
-
-        const matchQuestions = selectedQuestions.map((q, index) => ({
-            match_id: match.id,
-            question_id: q.id,
-            question_order: index + 1,
-            started_at: index === 0 ? new Date().toISOString() : null,
-        }))
-
-        const { error: insertQuestionsError } = await supabaseClient
-            .from('match_questions')
-            .insert(matchQuestions)
-
-        if (insertQuestionsError) throw insertQuestionsError
-
-        const { data: player1Data } = await supabaseClient
-            .from('players')
-            .select('id, display_name')
-            .eq('id', match.player1_id)
-            .single()
-
-        return new Response(
-            JSON.stringify({
-                success: true,
-                matchId: match.id,
-                playerId: playerId,
-                opponent: {
-                    id: match.player1_id,
-                    displayName: player1Data?.display_name || 'Host',
-                },
-                roomSettings: {
-                    topic: room.topic,
-                    difficulty: room.difficulty,
-                    questionCount: room.question_count,
-                    timePerQuestion: room.time_per_question,
-                },
-            }),
-            {
-                headers: { ...corsHeaders, 'Content-Type': 'application/json' },
-                status: 200,
-            }
-        )
+        return new Response(JSON.stringify(rpcRes), {
+            headers: { ...corsHeaders, 'Content-Type': 'application/json' },
+            status: 200,
+        })
     } catch (error: any) {
         return new Response(
-            JSON.stringify({ success: false, error: error.message }),
+            JSON.stringify({ success: false, error: error.message || 'Failed to join room' }),
             {
                 headers: { ...corsHeaders, 'Content-Type': 'application/json' },
                 status: 400,

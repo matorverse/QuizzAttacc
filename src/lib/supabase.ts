@@ -1,20 +1,20 @@
 import { createClient } from '@supabase/supabase-js'
 
-// Add simple type definition for Vite's import.meta.env to satisfy tsc
-declare global {
-    interface ImportMeta {
-        env: {
-            VITE_SUPABASE_URL: string;
-            VITE_SUPABASE_ANON_KEY: string;
-        }
-    }
-}
+const rawUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim()
+const rawKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim()
 
-const envUrl = import.meta.env.VITE_SUPABASE_URL || 'https://zssiwfkljhwyzjeawdix.supabase.co'
-const envKey = import.meta.env.VITE_SUPABASE_ANON_KEY || 'sb_publishable_DHpnRTVaHb92Xnb9xquwTA_NfLOXCgG'
+export const hasSupabaseConfig = Boolean(
+    rawUrl &&
+    rawKey &&
+    rawUrl.startsWith('http') &&
+    !rawUrl.includes('your-project') &&
+    rawUrl !== 'your_supabase_project_url' &&
+    !rawKey.includes('your-anon') &&
+    rawKey !== 'your_supabase_anon_key'
+)
 
-const supabaseUrl = envUrl && envUrl.startsWith('http') ? envUrl : 'https://zssiwfkljhwyzjeawdix.supabase.co'
-const supabaseAnonKey = envKey && envKey !== 'your_supabase_anon_key' ? envKey : 'sb_publishable_DHpnRTVaHb92Xnb9xquwTA_NfLOXCgG'
+const supabaseUrl = hasSupabaseConfig ? rawUrl : 'https://placeholder.supabase.co'
+const supabaseAnonKey = hasSupabaseConfig ? rawKey : 'placeholder-anon-key'
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     auth: {
@@ -29,70 +29,57 @@ export const supabase = createClient(supabaseUrl, supabaseAnonKey, {
     },
 })
 
+let authPromise: Promise<void> | null = null
 
-// Database types
+/**
+ * Ensures a Supabase Anonymous Auth session exists if supported by the project.
+ * Reuses cached local session without extra HTTP calls and deduplicates concurrent sign-ins.
+ */
+export async function ensureAnonSession(): Promise<void> {
+    if (!hasSupabaseConfig) return
+    if (authPromise) return authPromise
+
+    authPromise = (async () => {
+        try {
+            const { data } = await supabase.auth.getSession()
+            if (data?.session) return
+            await supabase.auth.signInAnonymously()
+        } catch {
+            // Anonymous auth may be disabled on project; RPCs fall back to playerSecret verification.
+        } finally {
+            authPromise = null
+        }
+    })()
+
+    return authPromise
+}
+
+// Core Domain & RPC Types
+export type DifficultyLevel = 'easy' | 'medium' | 'hard'
+export type MatchStatus = 'waiting' | 'active' | 'finished' | 'abandoned'
+
 export interface Player {
     id: string
     display_name: string
-    auth_id?: string
-    created_at: string
-    updated_at: string
+    created_at?: string
+    updated_at?: string
 }
 
-export interface Room {
-    id: string
-    code: string
-    host_id: string
+export interface RoomSettings {
     topic: string
-    difficulty: 'easy' | 'medium' | 'hard'
-    question_count: number
-    time_per_question: number
-    expires_at: string
-    created_at: string
+    difficulty: DifficultyLevel
+    questionCount: number
+    timePerQuestion: number
 }
 
-export interface Match {
+export interface PublicQuestion {
     id: string
-    room_id: string
-    player1_id: string
-    player2_id?: string
-    status: 'waiting' | 'active' | 'finished' | 'abandoned'
-    started_at?: string
-    finished_at?: string
-    created_at: string
-    updated_at: string
-}
-
-export interface Question {
-    id: string
+    question_order?: number
     topic: string
-    difficulty: 'easy' | 'medium' | 'hard'
+    difficulty: DifficultyLevel
     question_text: string
     options: string[]
-    correct_answer_index: number
     explanation?: string
-    created_at: string
-}
-
-export interface MatchQuestion {
-    id: string
-    match_id: string
-    question_id: string
-    question_order: number
-    started_at?: string
-    created_at: string
-}
-
-export interface PlayerAnswer {
-    id: string
-    match_id: string
-    player_id: string
-    question_id: string
-    selected_answer_index: number
-    is_correct: boolean
-    time_taken_ms: number
-    submitted_at: string
-    created_at: string
 }
 
 export interface MatchScore {
@@ -111,9 +98,9 @@ export interface MatchScore {
 export interface MatchSummary {
     id: string
     match_id: string
-    winner_id?: string
+    winner_id?: string | null
     player1_id: string
-    player2_id: string
+    player2_id?: string | null
     player1_score: number
     player2_score: number
     player1_accuracy: number
@@ -122,4 +109,66 @@ export interface MatchSummary {
     player2_avg_time_ms: number
     total_duration_seconds: number
     created_at: string
+}
+
+export interface MatchArenaState {
+    success: boolean
+    error?: string
+    match?: {
+        id: string
+        status: MatchStatus
+        player1Id: string
+        player2Id?: string | null
+        forfeitedBy?: string | null
+    }
+    roomSettings?: RoomSettings
+    players?: {
+        myName: string
+        opponentId?: string | null
+        opponentName: string
+    }
+    scores?: {
+        myScore: number
+        opponentScore: number
+        myStreak: number
+        opponentStreak: number
+    }
+    progress?: {
+        myAnsweredCount: number
+        nextOrder: number
+        opponentAnsweredCount: number
+        opponentQuestionOrder: number
+        questionElapsedMs: number
+    }
+    questions?: PublicQuestion[]
+}
+
+export interface SubmitAnswerResponse {
+    success: boolean
+    alreadySubmitted?: boolean
+    isCorrect: boolean
+    timedOut?: boolean
+    correctAnswerIndex: number
+    explanation?: string
+    score: {
+        basePoints: number
+        timeBonus: number
+        streakMultiplier: number
+        totalPoints: number
+        currentStreak: number
+    }
+    matchComplete: boolean
+    error?: string
+}
+
+export interface MatchResultsPayload {
+    success: boolean
+    error?: string
+    summary?: MatchSummary
+    player1?: Player
+    player2?: Player | null
+    roomSettings?: RoomSettings
+    forfeitedBy?: string | null
+    forfeitReason?: string | null
+    matchStatus?: MatchStatus
 }

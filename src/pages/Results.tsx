@@ -4,10 +4,11 @@ import { supabase, MatchSummary, Player, MatchResultsPayload } from '../lib/supa
 import {
     getMatchCredentials,
     getPersistentPlayerId,
-    getPlayerAvatar,
     saveRematchPreset,
     clearRematchPreset,
 } from '../lib/gameLogic'
+import { getTableThemeOption } from '../lib/cosmetics'
+import PlayerBadge from '../components/PlayerBadge'
 
 export default function Results() {
     const { matchId } = useParams<{ matchId: string }>()
@@ -17,6 +18,7 @@ export default function Results() {
     const [summary, setSummary] = useState<MatchSummary | null>(null)
     const [player1, setPlayer1] = useState<Player | null>(null)
     const [player2, setPlayer2] = useState<Player | null>(null)
+    const [tableTheme, setTableTheme] = useState('mahogany')
     const [forfeitNote, setForfeitNote] = useState<string | null>(null)
     const [isWinner, setIsWinner] = useState(false)
 
@@ -98,15 +100,28 @@ export default function Results() {
                     total_duration_seconds: duration,
                     created_at: lMatch.finished_at || new Date().toISOString(),
                 },
-                player1: { id: lMatch.player1_id, display_name: lMatch.player1_name },
+                player1: {
+                    id: lMatch.player1_id,
+                    display_name: lMatch.player1_name,
+                    avatar_id: lMatch.p1_avatar_id,
+                    frame_id: lMatch.p1_frame_id,
+                    title_id: lMatch.p1_title_id,
+                },
                 player2: lMatch.player2_id
-                    ? { id: lMatch.player2_id, display_name: lMatch.player2_name || 'Guest' }
+                    ? {
+                          id: lMatch.player2_id,
+                          display_name: lMatch.player2_name || 'Guest',
+                          avatar_id: lMatch.p2_avatar_id,
+                          frame_id: lMatch.p2_frame_id,
+                          title_id: lMatch.p2_title_id,
+                      }
                     : null,
                 roomSettings: {
                     topic: lMatch.topic || lMatch.questions[0]?.topic || 'General Knowledge',
                     difficulty: (lMatch.difficulty || lMatch.questions[0]?.difficulty || 'medium') as 'easy' | 'medium' | 'hard',
                     questionCount: lMatch.questions.length,
                     timePerQuestion: lMatch.time_per_question || 15,
+                    tableTheme: lMatch.table_theme || 'mahogany',
                 },
                 forfeitedBy: lMatch.forfeited_by ?? null,
                 matchStatus: lMatch.status,
@@ -149,6 +164,9 @@ export default function Results() {
                 setPlayer2(payload.player2 || null)
 
                 if (payload.roomSettings) {
+                    if (payload.roomSettings.tableTheme) {
+                        setTableTheme(payload.roomSettings.tableTheme)
+                    }
                     saveRematchPreset(payload.roomSettings)
                 }
 
@@ -191,6 +209,8 @@ export default function Results() {
         }
     }, [matchId, navigate])
 
+    const activeTheme = getTableThemeOption(tableTheme)
+
     const handleInstantRematch = () => {
         navigate('/create')
     }
@@ -202,7 +222,10 @@ export default function Results() {
 
     if (loading) {
         return (
-            <div className="min-h-[100dvh] flex items-center justify-center p-4">
+            <div
+                className="min-h-[100dvh] flex items-center justify-center p-4"
+                style={{ background: activeTheme.backdropStyle }}
+            >
                 <div className="text-center">
                     <div className="w-14 h-14 border-4 border-gold border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
                     <p className="font-serif text-parchment-muted">Calculating victory scrolls...</p>
@@ -213,7 +236,10 @@ export default function Results() {
 
     if (error || !summary) {
         return (
-            <div className="min-h-[100dvh] flex items-center justify-center p-4">
+            <div
+                className="min-h-[100dvh] flex items-center justify-center p-4"
+                style={{ background: activeTheme.backdropStyle }}
+            >
                 <div className="card-parchment max-w-md w-full text-center space-y-5">
                     <div className="text-5xl">📜</div>
                     <h1 className="text-2xl font-serif font-bold text-burgundy">Ledger Unavailable</h1>
@@ -239,7 +265,10 @@ export default function Results() {
     const p2Acc = Number(summary.player2_accuracy || 0)
 
     return (
-        <div className="min-h-[100dvh] p-4 md:p-8">
+        <div
+            className="min-h-[100dvh] p-4 md:p-8"
+            style={{ background: activeTheme.backdropStyle }}
+        >
             <div className="max-w-4xl mx-auto">
                 {/* Winner Announcement */}
                 <div className="text-center mb-10 animate-scale-in">
@@ -280,8 +309,14 @@ export default function Results() {
                     {/* Player 1 */}
                     <div className={`card-parchment ${summary.winner_id === summary.player1_id ? 'border-2 border-gold ring-2 ring-gold/40' : ''}`}>
                         <div className="text-center">
-                            <div className="w-16 h-16 bg-wood-medium text-gold border-2 border-gold/50 rounded-full flex items-center justify-center text-2xl font-serif font-bold mx-auto mb-3 shadow-md">
-                                {getPlayerAvatar(p1Name)}
+                            <div className="flex justify-center mb-3">
+                                <PlayerBadge
+                                    avatarId={player1?.avatar_id}
+                                    frameId={player1?.frame_id}
+                                    titleId={player1?.title_id}
+                                    size="lg"
+                                    showTitle
+                                />
                             </div>
                             <h3 className="text-xl font-serif font-bold mb-1 text-parchment-text">{p1Name}</h3>
                             <div className="text-4xl font-serif font-bold text-wood-dark mb-4">
@@ -297,8 +332,14 @@ export default function Results() {
                     {/* Player 2 */}
                     <div className={`card-parchment ${summary.player2_id && summary.winner_id === summary.player2_id ? 'border-2 border-gold ring-2 ring-gold/40' : ''}`}>
                         <div className="text-center">
-                            <div className="w-16 h-16 bg-wood-medium text-gold border-2 border-gold/50 rounded-full flex items-center justify-center text-2xl font-serif font-bold mx-auto mb-3 shadow-md">
-                                {player2 ? getPlayerAvatar(p2Name) : '—'}
+                            <div className="flex justify-center mb-3">
+                                <PlayerBadge
+                                    avatarId={player2?.avatar_id}
+                                    frameId={player2?.frame_id}
+                                    titleId={player2?.title_id}
+                                    size="lg"
+                                    showTitle={Boolean(player2)}
+                                />
                             </div>
                             <h3 className="text-xl font-serif font-bold mb-1 text-parchment-text">{p2Name}</h3>
                             <div className="text-4xl font-serif font-bold text-wood-dark mb-4">
@@ -313,7 +354,7 @@ export default function Results() {
                 </div>
 
                 {/* Match Stats Scroll */}
-                <div className="wood-panel mb-8">
+                <div className={`wood-panel border-2 ${activeTheme.panelBorderClass} mb-8`}>
                     <h3 className="text-base font-serif font-bold mb-4 text-center text-gold uppercase tracking-widest border-b border-gold/20 pb-2">
                         📜 Match Ledger 📜
                     </h3>
@@ -355,6 +396,13 @@ export default function Results() {
                         className="btn-secondary flex items-center justify-center gap-2"
                     >
                         🔄 Host New Table
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => navigate('/profile')}
+                        className="btn-secondary flex items-center justify-center gap-2"
+                    >
+                        🪪 Profile
                     </button>
                     <button
                         type="button"

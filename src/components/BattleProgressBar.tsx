@@ -1,12 +1,15 @@
 import { memo, useMemo } from 'react'
+import PlayerBadge from './PlayerBadge'
 
 interface BattleProgressBarProps {
     totalQuestions: number
     currentQuestionOrder: number
     opponentQuestionOrder: number
     opponentAnsweredCurrent: boolean
-    player1Avatar: string
-    player2Avatar: string
+    player1AvatarId?: string | null
+    player1FrameId?: string | null
+    player2AvatarId?: string | null
+    player2FrameId?: string | null
     player1Name: string
     player2Name: string
 }
@@ -16,8 +19,10 @@ function BattleProgressBar({
     currentQuestionOrder,
     opponentQuestionOrder,
     opponentAnsweredCurrent,
-    player1Avatar,
-    player2Avatar,
+    player1AvatarId,
+    player1FrameId,
+    player2AvatarId,
+    player2FrameId,
     player1Name,
     player2Name,
 }: BattleProgressBarProps) {
@@ -29,7 +34,7 @@ function BattleProgressBar({
     const useCompactGrid = totalQuestions > 10
 
     return (
-        <div className="bg-wood-dark border border-gold/30 rounded-xl p-2.5 sm:p-3 mb-4 shadow-md">
+        <div className="bg-wood-dark/95 border border-gold/30 rounded-xl p-2.5 sm:p-3 mb-4 shadow-md">
             <div className="flex items-center justify-between text-[10px] sm:text-xs font-serif mb-2 text-parchment-muted gap-2">
                 <div className="flex items-center gap-1.5 truncate">
                     <span className="w-2 h-2 rounded-full bg-gold inline-block flex-shrink-0"></span>
@@ -70,22 +75,22 @@ function BattleProgressBar({
 
                             {/* Player 1 Pin (Bottom) */}
                             {isMyCurrent && (
-                                <div className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 w-3.5 h-3.5 bg-gold border border-wood-darker rounded-full flex items-center justify-center text-[8px] font-bold text-wood-darker shadow-sm">
-                                    {player1Avatar}
+                                <div className="absolute -bottom-2 left-1/2 -translate-x-1/2 z-10">
+                                    <PlayerBadge avatarId={player1AvatarId} frameId={player1FrameId} size="pin" />
                                 </div>
                             )}
 
                             {/* Player 2 Pin (Top) */}
                             {isOpponentCurrent && (
-                                <div className="absolute -top-1.5 left-1/2 -translate-x-1/2 w-3.5 h-3.5 bg-wood-light border border-gold rounded-full flex items-center justify-center text-[8px] font-bold text-gold shadow-sm">
-                                    {player2Avatar}
+                                <div className="absolute -top-2 left-1/2 -translate-x-1/2 z-10">
+                                    <PlayerBadge avatarId={player2AvatarId} frameId={player2FrameId} size="pin" />
                                 </div>
                             )}
 
                             {/* Opponent Answered Indicator for Active Question */}
                             {isMyCurrent && opponentAnsweredCurrent && (
                                 <div
-                                    className="absolute -top-2 -right-1 text-[10px] animate-pulse"
+                                    className="absolute -top-2 -right-1 text-[10px] animate-pulse z-20"
                                     title="Opponent Locked In!"
                                 >
                                     ⚡

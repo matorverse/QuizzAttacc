@@ -6,8 +6,10 @@ import {
     parseRoomCode,
     saveGameState,
     saveDisplayName,
-    loadDisplayName,
+    loadLocalProfile,
+    saveLocalProfile,
     getPersistentIdentity,
+    savePersistentIdentity,
     clearWaitingRoom,
 } from '../lib/gameLogic'
 
@@ -27,7 +29,7 @@ export default function JoinRoom() {
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState('')
     const [formData, setFormData] = useState(() => ({
-        displayName: loadDisplayName(),
+        displayName: loadLocalProfile().displayName,
         roomCode: '',
     }))
 
@@ -47,8 +49,13 @@ export default function JoinRoom() {
     }
 
     const joinLocalRoom = async (cleanName: string, cleanCode: string) => {
+        const prof = loadLocalProfile()
         const { joinLocalDuel, getLocalPublicQuestions } = await import('../lib/localDuel')
-        const localResult = joinLocalDuel(cleanName, cleanCode)
+        const localResult = joinLocalDuel(cleanName, cleanCode, {
+            avatarId: prof.avatarId,
+            frameId: prof.frameId,
+            titleId: prof.titleId,
+        })
         const questions = getLocalPublicQuestions(localResult.matchId).map((item) => ({
             ...item.questions,
             question_order: item.question_order,
@@ -71,7 +78,18 @@ export default function JoinRoom() {
             state: {
                 prefetchedQuestions: questions,
                 roomSettings: localResult.roomSettings,
-                opponentName: localResult.opponent.displayName,
+                myProfile: {
+                    name: cleanName,
+                    avatarId: prof.avatarId,
+                    frameId: prof.frameId,
+                    titleId: prof.titleId,
+                },
+                opponentProfile: {
+                    name: localResult.opponent.displayName,
+                    avatarId: localResult.opponent.avatarId,
+                    frameId: localResult.opponent.frameId,
+                    titleId: localResult.opponent.titleId,
+                },
             },
         })
     }
@@ -94,11 +112,11 @@ export default function JoinRoom() {
         }
 
         saveDisplayName(cleanName)
+        saveLocalProfile({ displayName: cleanName })
         void import('./GameArena')
         setLoading(true)
 
         try {
-            // Fast path for same-browser Local Tavern Duel tabs or offline mode
             let hasLocalTable = false
             try {
                 hasLocalTable = Boolean(localStorage.getItem(`quizzattacc_room_to_match_${cleanCode}`))
@@ -114,9 +132,9 @@ export default function JoinRoom() {
             await withTimeout(ensureAnonSession(), 3000, 'Auth setup timed out').catch(() => {})
 
             const persistent = getPersistentIdentity()
+            const localProf = loadLocalProfile()
             let result: any = null
 
-            // Primary fast path: 1-RTT atomic PostgreSQL RPC
             const { data: rpcData, error: rpcError } = await withTimeout(
                 Promise.resolve(
                     supabase.rpc('join_and_setup_match', {
@@ -134,7 +152,6 @@ export default function JoinRoom() {
                 if (rpcData.success) {
                     result = rpcData
                 } else if (rpcData.code === 'INSUFFICIENT_QUESTIONS') {
-                    // Edge Function fallback to dynamically populate OpenTDB questions
                     const { data: funcData, error: funcError } = await withTimeout(
                         supabase.functions.invoke('join-room', {
                             body: {
@@ -151,7 +168,6 @@ export default function JoinRoom() {
                     if (!funcData?.success) throw new Error(funcData?.error || 'Failed to join room')
                     result = funcData
                 } else {
-                    // Surface real server rejection (Room not found / expired / full / already host)
                     throw new Error(rpcData.error || 'Failed to join room')
                 }
             } else {
@@ -172,6 +188,20 @@ export default function JoinRoom() {
                 result = funcData
             }
 
+            // Ensure guest's local cosmetics are synced on server
+            if (result.playerId) {
+                savePersistentIdentity(result.playerId, result.playerSecret)
+                void supabase.rpc('update_player_profile', {
+                    p_player_id: result.playerId,
+                    p_display_name: cleanName,
+                    p_avatar_id: localProf.avatarId,
+                    p_frame_id: localProf.frameId,
+                    p_title_id: localProf.titleId,
+                    p_table_theme: localProf.tableTheme,
+                    p_player_secret: result.playerSecret ?? null,
+                })
+            }
+
             clearWaitingRoom()
             saveGameState({
                 matchId: result.matchId,
@@ -190,7 +220,19 @@ export default function JoinRoom() {
                 state: {
                     prefetchedQuestions: result.questions,
                     roomSettings: result.roomSettings,
-                    opponentName: result.opponent?.displayName,
+                    myProfile: {
+                        name: cleanName,
+                        avatarId: localProf.avatarId,
+                        frameId: localProf.frameId,
+                        titleId: localProf.titleId,
+                    },
+                    opponentProfile: {
+                        name: result.opponent?.displayName,
+                        avatarId: result.opponent?.avatarId,
+                        frameId: result.opponent?.frameId,
+                        titleId: result.opponent?.titleId,
+                    },
+                    h2h: result.h2h,
                 },
             })
         } catch (err: any) {

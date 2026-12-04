@@ -67,6 +67,9 @@ export type MatchStatus = 'waiting' | 'active' | 'finished' | 'abandoned'
 export interface Player {
     id: string
     display_name: string
+    avatar_id?: string
+    frame_id?: string
+    title_id?: string
     created_at?: string
     updated_at?: string
 }
@@ -76,6 +79,56 @@ export interface RoomSettings {
     difficulty: DifficultyLevel
     questionCount: number
     timePerQuestion: number
+    tableTheme?: string
+}
+
+export interface HeadToHeadRecord {
+    myWins: number
+    opponentWins: number
+    ties: number
+}
+
+export interface RecentMatchRecord {
+    matchId: string
+    topic: string
+    difficulty: string
+    myScore: number
+    oppScore: number
+    myAccuracy: number
+    myAvgTimeMs: number
+    opponentName: string
+    opponentAvatarId: string
+    opponentFrameId: string
+    result: 'win' | 'loss' | 'tie'
+    createdAt: string
+}
+
+export interface PlayerProfilePayload {
+    success: boolean
+    error?: string
+    playerId?: string
+    playerSecret?: string
+    profile?: {
+        id: string
+        displayName: string
+        avatarId: string
+        frameId: string
+        titleId: string
+        tableTheme: string
+    }
+    stats?: {
+        matchesPlayed: number
+        wins: number
+        losses: number
+        ties: number
+        totalPoints: number
+        totalCorrect: number
+        totalAnswered: number
+        bestStreak: number
+        fastestWinAvgMs: number | null
+        topicStats: Record<string, { answered: number; correct: number }>
+    }
+    recentMatches?: RecentMatchRecord[]
 }
 
 export interface PublicQuestion {
@@ -130,9 +183,16 @@ export interface MatchArenaState {
     roomSettings?: RoomSettings
     players?: {
         myName: string
+        myAvatarId?: string
+        myFrameId?: string
+        myTitleId?: string
         opponentId?: string | null
         opponentName: string
+        opponentAvatarId?: string
+        opponentFrameId?: string
+        opponentTitleId?: string
     }
+    h2h?: HeadToHeadRecord
     scores?: {
         myScore: number
         opponentScore: number
@@ -145,6 +205,7 @@ export interface MatchArenaState {
         opponentAnsweredCount: number
         opponentQuestionOrder: number
         questionElapsedMs: number
+        hasStartedQ1?: boolean
     }
     questions?: PublicQuestion[]
 }

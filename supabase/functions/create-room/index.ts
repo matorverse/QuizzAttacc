@@ -38,6 +38,7 @@ serve(async (req) => {
     const timePerQuestion = Number(body.timePerQuestion)
     const playerId = body.playerId ?? null
     const playerSecret = body.playerSecret ?? null
+    const tableTheme = typeof body.tableTheme === 'string' ? body.tableTheme : null
 
     if (displayName.length < 2 || displayName.length > 30) {
       throw new Error('Display name must be 2-30 characters')
@@ -67,6 +68,7 @@ serve(async (req) => {
       p_time_per_question: timePerQuestion,
       p_player_id: playerId,
       p_player_secret: playerSecret,
+      p_table_theme: tableTheme,
     })
 
     if (error) throw error

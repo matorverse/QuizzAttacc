@@ -1,11 +1,17 @@
-import { describe, it, expect, vi } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { describe, it, expect, vi, afterEach } from 'vitest'
+import { render, screen, fireEvent, act } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import JoinRoom from '../pages/JoinRoom'
 import BattleProgressBar from '../components/BattleProgressBar'
 import ErrorBoundary from '../components/ErrorBoundary'
+import VsSplash from '../components/VsSplash'
+import PlayerBadge from '../components/PlayerBadge'
 
 describe('UI components & regression checks', () => {
+    afterEach(() => {
+        vi.useRealTimers()
+    })
+
     it('JoinRoom prefills ?code= param and keeps Join disabled for 5 chars + hyphen (XXX-XX)', () => {
         render(
             <MemoryRouter initialEntries={['/join?code=ab2cd9']}>
@@ -22,12 +28,10 @@ describe('UI components & regression checks', () => {
         fireEvent.change(nameInput, { target: { value: 'Knight' } })
         expect(submitBtn.disabled).toBe(false)
 
-        // 5 code chars formatted as 'ABC-DE' (string length === 6) MUST keep button disabled
         fireEvent.change(codeInput, { target: { value: 'ABCDE' } })
         expect(codeInput.value).toBe('ABC-DE')
         expect(submitBtn.disabled).toBe(true)
 
-        // Single-char display name with spaces must keep button disabled
         fireEvent.change(codeInput, { target: { value: 'ABCDEF' } })
         fireEvent.change(nameInput, { target: { value: ' A ' } })
         expect(submitBtn.disabled).toBe(true)
@@ -40,8 +44,10 @@ describe('UI components & regression checks', () => {
                 currentQuestionOrder={3}
                 opponentQuestionOrder={5}
                 opponentAnsweredCurrent={true}
-                player1Avatar="P1"
-                player2Avatar="P2"
+                player1AvatarId="owl"
+                player1FrameId="royal_gold"
+                player2AvatarId="dragon"
+                player2FrameId="burgundy"
                 player1Name="Host"
                 player2Name="Guest"
             />
@@ -50,6 +56,41 @@ describe('UI components & regression checks', () => {
         expect(screen.getByText('Q1')).toBeTruthy()
         expect(screen.getByText('Q15')).toBeTruthy()
         expect(screen.getByTitle('Opponent Locked In!')).toBeTruthy()
+    })
+
+    it('PlayerBadge displays title ribbon when showTitle is enabled', () => {
+        render(<PlayerBadge avatarId="crown" frameId="royal_gold" titleId="grand_maester" showTitle />)
+        expect(screen.getByText('Grand Maester')).toBeTruthy()
+    })
+
+    it('VsSplash shows both challengers, H2H record, host table felt, and triggers onComplete after 3s', () => {
+        vi.useFakeTimers()
+        const onComplete = vi.fn()
+
+        render(
+            <VsSplash
+                me={{ name: 'Alice', avatarId: 'owl', frameId: 'silver', titleId: 'ink_scholar' }}
+                opponent={{ name: 'Bob', avatarId: 'dragon', frameId: 'burgundy', titleId: 'quickdraw' }}
+                topic="Science"
+                difficulty="hard"
+                questionCount={10}
+                timePerQuestion={15}
+                tableTheme="forest_felt"
+                h2h={{ myWins: 3, opponentWins: 1, ties: 0 }}
+                onComplete={onComplete}
+            />
+        )
+
+        expect(screen.getByText('Alice')).toBeTruthy()
+        expect(screen.getByText('Bob')).toBeTruthy()
+        expect(screen.getByText('Series Record: 3W – 1L')).toBeTruthy()
+        expect(screen.getByText('Table Felt: Emerald Tavern Felt')).toBeTruthy()
+        expect(screen.getByTestId('vs-countdown').textContent).toBe('3')
+
+        act(() => {
+            vi.advanceTimersByTime(3200)
+        })
+        expect(onComplete).toHaveBeenCalledTimes(1)
     })
 
     it('ErrorBoundary catches render failures and shows Return to Tavern Hall recovery UI', () => {

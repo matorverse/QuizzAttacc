@@ -62,6 +62,33 @@ describe('localDuel engine', () => {
         expect(snap.timePerQuestion).toBe(30)
     })
 
+    it('propagates host tableTheme and player cosmetics into arena snapshot', () => {
+        const host = createLocalDuel({
+            displayName: 'HostKnight',
+            topic: 'Science',
+            difficulty: 'medium',
+            questionCount: 5,
+            timePerQuestion: 20,
+            avatarId: 'crown',
+            frameId: 'royal_gold',
+            titleId: 'grand_maester',
+            tableTheme: 'midnight_slate',
+        })
+
+        const guest = joinLocalDuel('GuestMage', host.roomCode, {
+            avatarId: 'owl',
+            frameId: 'silver',
+            titleId: 'ink_scholar',
+        })
+        expect(guest.roomSettings.tableTheme).toBe('midnight_slate')
+
+        const guestSnap = getLocalArenaSnapshot(host.matchId, guest.playerId)!
+        expect(guestSnap.tableTheme).toBe('midnight_slate')
+        expect(guestSnap.myAvatarId).toBe('owl')
+        expect(guestSnap.opponentAvatarId).toBe('crown')
+        expect(guestSnap.opponentTitleId).toBe('grand_maester')
+    })
+
     it('records voluntary forfeit attribution accurately', () => {
         const host = createLocalDuel({
             displayName: 'Alpha',

@@ -128,6 +128,25 @@ export const getMatchCredentials = (matchId?: string | null): PlayerIdentity | n
     return null
 }
 
+export interface LocalProfilePrefs {
+    displayName: string
+    avatarId: string
+    frameId: string
+    titleId: string
+    tableTheme: string
+}
+
+const LOCAL_PROFILE_KEY = 'quizexe_local_profile'
+
+export const savePersistentIdentity = (playerId: string, playerSecret?: string): void => {
+    if (!playerId) return
+    const ls = typeof localStorage !== 'undefined' ? localStorage : undefined
+    safeSetStorage(ls, PLAYER_ID_KEY, playerId)
+    if (playerSecret) {
+        safeSetStorage(ls, PLAYER_SECRET_KEY, playerSecret)
+    }
+}
+
 export const getPersistentIdentity = (): PlayerIdentity | null => {
     const ls = typeof localStorage !== 'undefined' ? localStorage : undefined
     const playerId = safeGetStorage(ls, PLAYER_ID_KEY)
@@ -138,6 +157,48 @@ export const getPersistentIdentity = (): PlayerIdentity | null => {
 
 export const getPersistentPlayerId = (): string | null => {
     return getPersistentIdentity()?.playerId ?? null
+}
+
+export const saveLocalProfile = (profile: Partial<LocalProfilePrefs>): void => {
+    const current = loadLocalProfile()
+    const merged: LocalProfilePrefs = {
+        displayName: (profile.displayName ?? current.displayName).trim(),
+        avatarId: profile.avatarId ?? current.avatarId,
+        frameId: profile.frameId ?? current.frameId,
+        titleId: profile.titleId ?? current.titleId,
+        tableTheme: profile.tableTheme ?? current.tableTheme,
+    }
+    const ls = typeof localStorage !== 'undefined' ? localStorage : undefined
+    safeSetStorage(ls, LOCAL_PROFILE_KEY, JSON.stringify(merged))
+    if (merged.displayName) {
+        safeSetStorage(ls, DISPLAY_NAME_KEY, merged.displayName)
+    }
+}
+
+export const loadLocalProfile = (): LocalProfilePrefs => {
+    const ls = typeof localStorage !== 'undefined' ? localStorage : undefined
+    const raw = safeGetStorage(ls, LOCAL_PROFILE_KEY)
+    const fallbackName = safeGetStorage(ls, DISPLAY_NAME_KEY) || ''
+    const defaults: LocalProfilePrefs = {
+        displayName: fallbackName,
+        avatarId: 'swords',
+        frameId: 'brass',
+        titleId: 'tavern_guest',
+        tableTheme: 'mahogany',
+    }
+    if (!raw) return defaults
+    try {
+        const parsed = JSON.parse(raw)
+        return {
+            displayName: typeof parsed.displayName === 'string' && parsed.displayName ? parsed.displayName : fallbackName,
+            avatarId: parsed.avatarId || 'swords',
+            frameId: parsed.frameId || 'brass',
+            titleId: parsed.titleId || 'tavern_guest',
+            tableTheme: parsed.tableTheme || 'mahogany',
+        }
+    } catch {
+        return defaults
+    }
 }
 
 export const saveDisplayName = (name: string): void => {

@@ -6,15 +6,17 @@ import {
     MatchScore,
     MatchArenaState,
     SubmitAnswerResponse,
+    HeadToHeadRecord,
 } from '../lib/supabase'
 import {
     loadGameState,
     getMatchCredentials,
+    loadLocalProfile,
     getStreakText,
-    getPlayerAvatar,
     decodeHtmlEntities,
     ConnectionState,
 } from '../lib/gameLogic'
+import { getTableThemeOption } from '../lib/cosmetics'
 import {
     playClick,
     playCorrect,
@@ -28,6 +30,13 @@ import Timer from '../components/Timer'
 import ScoreBoard from '../components/ScoreBoard'
 import ConnectionStatus from '../components/ConnectionStatus'
 import BattleProgressBar from '../components/BattleProgressBar'
+import VsSplash from '../components/VsSplash'
+
+interface ArenaPlayerCosmetics {
+    avatarId?: string | null
+    frameId?: string | null
+    titleId?: string | null
+}
 
 interface ArenaLocationState {
     prefetchedState?: MatchArenaState
@@ -37,8 +46,12 @@ interface ArenaLocationState {
         difficulty: string
         questionCount: number
         timePerQuestion: number
+        tableTheme?: string
     }
+    myProfile?: ArenaPlayerCosmetics & { name?: string }
+    opponentProfile?: ArenaPlayerCosmetics & { name?: string }
     opponentName?: string
+    h2h?: HeadToHeadRecord
 }
 
 function normalizeQuestion(q: PublicQuestion): PublicQuestion {
@@ -50,6 +63,24 @@ function normalizeQuestion(q: PublicQuestion): PublicQuestion {
     }
 }
 
+function hasSeenVsSplash(matchId?: string): boolean {
+    if (!matchId || typeof sessionStorage === 'undefined') return false
+    try {
+        return sessionStorage.getItem(`vs_seen_${matchId}`) === '1'
+    } catch {
+        return false
+    }
+}
+
+function markVsSplashSeen(matchId?: string): void {
+    if (!matchId || typeof sessionStorage === 'undefined') return
+    try {
+        sessionStorage.setItem(`vs_seen_${matchId}`, '1')
+    } catch {
+        // Ignore storage error
+    }
+}
+
 export default function GameArena() {
     const { matchId } = useParams<{ matchId: string }>()
     const navigate = useNavigate()
@@ -58,6 +89,7 @@ export default function GameArena() {
     const routeState = routeStateRef.current
 
     const [loading, setLoading] = useState(true)
+    const [showVsSplash, setShowVsSplash] = useState(false)
     const [arenaError, setArenaError] = useState<string | null>(null)
     const [matchAbandoned, setMatchAbandoned] = useState(false)
     const [submitError, setSubmitError] = useState<string | null>(null)
@@ -69,8 +101,11 @@ export default function GameArena() {
 
     const [currentQuestion, setCurrentQuestion] = useState<PublicQuestion | null>(null)
     const [questionOrder, setQuestionOrder] = useState(1)
-    const [totalQuestions, setTotalQuestions] = useState(10)
-    const [timePerQuestion, setTimePerQuestion] = useState(15)
+    const [totalQuestions, setTotalQuestions] = useState(routeState?.roomSettings?.questionCount || 10)
+    const [timePerQuestion, setTimePerQuestion] = useState(routeState?.roomSettings?.timePerQuestion || 15)
+    const [topicName, setTopicName] = useState(routeState?.roomSettings?.topic || 'General Knowledge')
+    const [difficultyLevel, setDifficultyLevel] = useState(routeState?.roomSettings?.difficulty || 'medium')
+    const [tableTheme, setTableTheme] = useState(routeState?.roomSettings?.tableTheme || 'mahogany')
 
     const [selectedAnswer, setSelectedAnswer] = useState<number | null>(null)
     const [isCorrect, setIsCorrect] = useState<boolean | null>(null)
@@ -82,8 +117,23 @@ export default function GameArena() {
     const [forfeitCountdown, setForfeitCountdown] = useState<number>(30)
     const [forfeitError, setForfeitError] = useState<string | null>(null)
 
-    const [myPlayerName, setMyPlayerName] = useState('You')
-    const [opponentPlayerName, setOpponentPlayerName] = useState(routeState?.opponentName || 'Opponent')
+    const localDefaults = useMemo(() => loadLocalProfile(), [])
+    const [myPlayerName, setMyPlayerName] = useState(routeState?.myProfile?.name || localDefaults.displayName || 'You')
+    const [opponentPlayerName, setOpponentPlayerName] = useState(
+        routeState?.opponentProfile?.name || routeState?.opponentName || 'Opponent'
+    )
+    const [myCosmetics, setMyCosmetics] = useState<ArenaPlayerCosmetics>({
+        avatarId: routeState?.myProfile?.avatarId || localDefaults.avatarId,
+        frameId: routeState?.myProfile?.frameId || localDefaults.frameId,
+        titleId: routeState?.myProfile?.titleId || localDefaults.titleId,
+    })
+    const [opponentCosmetics, setOpponentCosmetics] = useState<ArenaPlayerCosmetics>({
+        avatarId: routeState?.opponentProfile?.avatarId || 'swords',
+        frameId: routeState?.opponentProfile?.frameId || 'brass',
+        titleId: routeState?.opponentProfile?.titleId || 'tavern_guest',
+    })
+    const [h2h, setH2h] = useState<HeadToHeadRecord | null>(routeState?.h2h ?? null)
+
     const [myScore, setMyScore] = useState(0)
     const [opponentScore, setOpponentScore] = useState(0)
     const [myStreak, setMyStreak] = useState(0)
@@ -106,7 +156,6 @@ export default function GameArena() {
     const feedbackTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
     const isMountedRef = useRef(true)
 
-    // Stable refs so Timer interval never resets on unrelated UI state updates
     const questionOrderRef = useRef(1)
     const totalQuestionsRef = useRef(10)
     const currentQuestionRef = useRef<PublicQuestion | null>(null)
@@ -185,11 +234,30 @@ export default function GameArena() {
                 setTotalQuestions(state.roomSettings.questionCount)
                 totalQuestionsRef.current = state.roomSettings.questionCount
                 setTimePerQuestion(state.roomSettings.timePerQuestion)
+                setTopicName(state.roomSettings.topic)
+                setDifficultyLevel(state.roomSettings.difficulty)
+                if (state.roomSettings.tableTheme) {
+                    setTableTheme(state.roomSettings.tableTheme)
+                }
             }
 
             if (state.players) {
                 setMyPlayerName(state.players.myName)
                 setOpponentPlayerName(state.players.opponentName)
+                setMyCosmetics({
+                    avatarId: state.players.myAvatarId || 'swords',
+                    frameId: state.players.myFrameId || 'brass',
+                    titleId: state.players.myTitleId || 'tavern_guest',
+                })
+                setOpponentCosmetics({
+                    avatarId: state.players.opponentAvatarId || 'swords',
+                    frameId: state.players.opponentFrameId || 'brass',
+                    titleId: state.players.opponentTitleId || 'tavern_guest',
+                })
+            }
+
+            if (state.h2h) {
+                setH2h(state.h2h)
             }
 
             if (state.scores) {
@@ -206,8 +274,17 @@ export default function GameArena() {
             if (state.progress) {
                 setOpponentQuestionOrder(state.progress.opponentQuestionOrder)
                 const total = state.roomSettings?.questionCount ?? totalQuestionsRef.current
+
                 if (hydrateQuestion) {
-                    if (state.progress.nextOrder > total) {
+                    const shouldShowSplash =
+                        state.progress.nextOrder === 1 &&
+                        !state.progress.hasStartedQ1 &&
+                        !hasSeenVsSplash(matchId)
+
+                    if (shouldShowSplash) {
+                        setShowVsSplash(true)
+                        setLoading(false)
+                    } else if (state.progress.nextOrder > total) {
                         setWaitingForOpponent(true)
                         setLoading(false)
                         void import('./Results')
@@ -221,13 +298,14 @@ export default function GameArena() {
     )
 
     const resyncRemoteState = useCallback(
-        async (hydrateQuestion: boolean = false) => {
+        async (hydrateQuestion: boolean = false, beginQuestion: boolean = true) => {
             if (!matchId || !playerId || matchId.startsWith('match-')) return
             try {
                 const { data, error } = await supabase.rpc('get_match_arena_state', {
                     p_match_id: matchId,
                     p_player_id: playerId,
                     p_player_secret: playerSecret ?? null,
+                    p_begin_question: beginQuestion,
                 })
                 if (!error && data?.success) {
                     applyRemoteArenaState(data as MatchArenaState, hydrateQuestion)
@@ -245,6 +323,34 @@ export default function GameArena() {
         [applyRemoteArenaState, matchId, playerId, playerSecret]
     )
 
+    const handleVsSplashComplete = useCallback(async () => {
+        markVsSplashSeen(matchId)
+        setShowVsSplash(false)
+
+        if (!matchId || matchId.startsWith('match-')) {
+            displayQuestion(1, 0)
+            return
+        }
+
+        let elapsedMs = 0
+        try {
+            const { data } = await supabase.rpc('begin_arena_question', {
+                p_match_id: matchId,
+                p_player_id: playerId,
+                p_player_secret: playerSecret ?? null,
+            })
+            if (data?.success && typeof data.questionElapsedMs === 'number') {
+                elapsedMs = data.questionElapsedMs
+            }
+        } catch {
+            // Fall back to 0ms start if network hiccups
+        }
+
+        if (isMountedRef.current) {
+            displayQuestion(1, elapsedMs)
+        }
+    }, [displayQuestion, matchId, playerId, playerSecret])
+
     useEffect(() => {
         isMountedRef.current = true
 
@@ -261,6 +367,8 @@ export default function GameArena() {
             if (savedGame.timePerQuestion) {
                 setTimePerQuestion(savedGame.timePerQuestion)
             }
+            if (savedGame.topic) setTopicName(savedGame.topic)
+            if (savedGame.difficulty) setDifficultyLevel(savedGame.difficulty)
         }
 
         // Local Tavern Duel mode
@@ -289,6 +397,21 @@ export default function GameArena() {
                     setConnectionState('connected')
                     setMyPlayerName(snap.myName)
                     setOpponentPlayerName(snap.opponentName)
+                    setMyCosmetics({
+                        avatarId: snap.myAvatarId,
+                        frameId: snap.myFrameId,
+                        titleId: snap.myTitleId,
+                    })
+                    setOpponentCosmetics({
+                        avatarId: snap.opponentAvatarId,
+                        frameId: snap.opponentFrameId,
+                        titleId: snap.opponentTitleId,
+                    })
+                    setTableTheme(snap.tableTheme || 'mahogany')
+                    setTopicName(snap.topic || 'General Knowledge')
+                    setDifficultyLevel(snap.difficulty || 'medium')
+                    setH2h(snap.h2h || { myWins: 0, opponentWins: 0, ties: 0 })
+
                     setMyScore(snap.myScore)
                     setOpponentScore(snap.opponentScore)
                     setMyStreak(snap.myStreak)
@@ -310,6 +433,9 @@ export default function GameArena() {
                         setWaitingForOpponent(true)
                         setLoading(false)
                         void import('./Results')
+                    } else if (snap.nextOrder === 1 && !hasSeenVsSplash(matchId)) {
+                        setShowVsSplash(true)
+                        setLoading(false)
                     } else {
                         displayQuestion(snap.nextOrder, 0)
                     }
@@ -357,13 +483,23 @@ export default function GameArena() {
                 setTotalQuestions(routeState.roomSettings.questionCount)
                 totalQuestionsRef.current = routeState.roomSettings.questionCount
                 setTimePerQuestion(routeState.roomSettings.timePerQuestion)
+                setTopicName(routeState.roomSettings.topic)
+                setDifficultyLevel(routeState.roomSettings.difficulty)
+                if (routeState.roomSettings.tableTheme) {
+                    setTableTheme(routeState.roomSettings.tableTheme)
+                }
             }
             cacheQuestions(routeState.prefetchedQuestions)
-            displayQuestion(1, 0)
-            // Still sync names/scores/server-anchored timer in background
-            void resyncRemoteState(false)
+
+            if (!hasSeenVsSplash(matchId)) {
+                setShowVsSplash(true)
+                setLoading(false)
+                void resyncRemoteState(false, false)
+            } else {
+                void resyncRemoteState(true, true)
+            }
         } else {
-            void resyncRemoteState(true)
+            void resyncRemoteState(true, false)
         }
 
         // Single multiplexed Realtime channel (postgres_changes + broadcast)
@@ -421,7 +557,7 @@ export default function GameArena() {
                 if (status === 'SUBSCRIBED') {
                     setConnectionState((prev) => {
                         if (prev !== 'connected') {
-                            void resyncRemoteState(false)
+                            void resyncRemoteState(false, false)
                         }
                         return 'connected'
                     })
@@ -436,7 +572,7 @@ export default function GameArena() {
 
         const handleVisibilityChange = () => {
             if (document.visibilityState === 'visible') {
-                void resyncRemoteState(false)
+                void resyncRemoteState(false, false)
             }
         }
         document.addEventListener('visibilitychange', handleVisibilityChange)
@@ -476,7 +612,7 @@ export default function GameArena() {
                 }
                 return
             }
-            await resyncRemoteState(false)
+            await resyncRemoteState(false, false)
         }
 
         void checkStatus()
@@ -505,9 +641,9 @@ export default function GameArena() {
     useEffect(() => {
         if (!matchId || matchId.startsWith('match-') || connectionState === 'connected') return
 
-        void resyncRemoteState(false)
+        void resyncRemoteState(false, false)
         const interval = setInterval(() => {
-            void resyncRemoteState(false)
+            void resyncRemoteState(false, false)
         }, 2500)
 
         return () => clearInterval(interval)
@@ -541,11 +677,9 @@ export default function GameArena() {
                         if (rpcData.success) {
                             return rpcData as SubmitAnswerResponse
                         }
-                        // Logical server rejection: do not retry blindly
                         throw new Error(rpcData.error || 'Submission rejected by server')
                     }
 
-                    // Transport/RPC missing fallback to Edge Function
                     const { data: funcData, error: funcErr } = await supabase.functions.invoke('submit-answer', {
                         body: {
                             matchId,
@@ -717,11 +851,10 @@ export default function GameArena() {
         }
     }, [handleAnswerSelect])
 
-    // Keyboard shortcuts: 1-4 and A-D for fast desktop play
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
             if (e.metaKey || e.ctrlKey || e.altKey) return
-            if (submittingRef.current || showFeedbackRef.current || waitingRef.current) return
+            if (showVsSplash || submittingRef.current || showFeedbackRef.current || waitingRef.current) return
             if (!currentQuestionRef.current) return
 
             const key = e.key.toUpperCase()
@@ -738,7 +871,7 @@ export default function GameArena() {
         }
         window.addEventListener('keydown', onKeyDown)
         return () => window.removeEventListener('keydown', onKeyDown)
-    }, [handleAnswerSelect])
+    }, [handleAnswerSelect, showVsSplash])
 
     const handleClaimForfeit = async () => {
         if (forfeitCountdown > 0) return
@@ -772,9 +905,14 @@ export default function GameArena() {
         }
     }
 
+    const activeTheme = getTableThemeOption(tableTheme)
+
     if (loading) {
         return (
-            <div className="min-h-[100dvh] flex items-center justify-center p-4">
+            <div
+                className="min-h-[100dvh] flex items-center justify-center p-4"
+                style={{ background: activeTheme.backdropStyle }}
+            >
                 <div className="text-center">
                     <div className="w-14 h-14 border-4 border-gold border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
                     <p className="font-serif text-parchment-muted">Preparing question scroll...</p>
@@ -785,7 +923,10 @@ export default function GameArena() {
 
     if (matchAbandoned || arenaError) {
         return (
-            <div className="min-h-[100dvh] flex items-center justify-center p-4">
+            <div
+                className="min-h-[100dvh] flex items-center justify-center p-4"
+                style={{ background: activeTheme.backdropStyle }}
+            >
                 <div className="card-parchment max-w-md w-full text-center space-y-5">
                     <div className="text-5xl">🕯️</div>
                     <h2 className="text-2xl font-serif font-bold text-burgundy">
@@ -806,9 +947,38 @@ export default function GameArena() {
         )
     }
 
+    if (showVsSplash) {
+        return (
+            <VsSplash
+                me={{
+                    name: myPlayerName,
+                    avatarId: myCosmetics.avatarId,
+                    frameId: myCosmetics.frameId,
+                    titleId: myCosmetics.titleId,
+                }}
+                opponent={{
+                    name: opponentPlayerName,
+                    avatarId: opponentCosmetics.avatarId,
+                    frameId: opponentCosmetics.frameId,
+                    titleId: opponentCosmetics.titleId,
+                }}
+                topic={topicName}
+                difficulty={difficultyLevel}
+                questionCount={totalQuestions}
+                timePerQuestion={timePerQuestion}
+                tableTheme={tableTheme}
+                h2h={h2h}
+                onComplete={handleVsSplashComplete}
+            />
+        )
+    }
+
     if (waitingForOpponent) {
         return (
-            <div className="min-h-[100dvh] p-4 md:p-8 flex flex-col items-center justify-center">
+            <div
+                className="min-h-[100dvh] p-4 md:p-8 flex flex-col items-center justify-center"
+                style={{ background: activeTheme.backdropStyle }}
+            >
                 <div className="max-w-xl w-full">
                     <div className="flex items-center justify-between mb-6">
                         <ConnectionStatus state={connectionState} />
@@ -821,9 +991,15 @@ export default function GameArena() {
                         player2Score={opponentScore}
                         player1Streak={myStreak}
                         player2Streak={opponentStreak}
+                        player1AvatarId={myCosmetics.avatarId}
+                        player1FrameId={myCosmetics.frameId}
+                        player1TitleId={myCosmetics.titleId}
+                        player2AvatarId={opponentCosmetics.avatarId}
+                        player2FrameId={opponentCosmetics.frameId}
+                        player2TitleId={opponentCosmetics.titleId}
                     />
 
-                    <div className="wood-panel text-center p-8 mt-6">
+                    <div className={`wood-panel border-2 ${activeTheme.panelBorderClass} text-center p-8 mt-6`}>
                         <div className="w-14 h-14 border-4 border-gold border-t-transparent rounded-full animate-spin mx-auto mb-6"></div>
                         <h2 className="text-3xl font-serif font-bold mb-3 text-gold-gradient">All Scrolls Answered!</h2>
                         <p className="text-parchment-muted font-body mb-4">
@@ -864,7 +1040,10 @@ export default function GameArena() {
     if (!currentQuestion) return null
 
     return (
-        <div className="min-h-[100dvh] p-4 md:p-8 relative">
+        <div
+            className="min-h-[100dvh] p-4 md:p-8 relative transition-colors duration-300"
+            style={{ background: activeTheme.backdropStyle }}
+        >
             {/* Floating Connection Fluctuation Banner */}
             {connectionState !== 'connected' && (
                 <div
@@ -907,8 +1086,10 @@ export default function GameArena() {
                     currentQuestionOrder={questionOrder}
                     opponentQuestionOrder={opponentQuestionOrder}
                     opponentAnsweredCurrent={opponentAnsweredCurrent}
-                    player1Avatar={getPlayerAvatar(myPlayerName)}
-                    player2Avatar={getPlayerAvatar(opponentPlayerName)}
+                    player1AvatarId={myCosmetics.avatarId}
+                    player1FrameId={myCosmetics.frameId}
+                    player2AvatarId={opponentCosmetics.avatarId}
+                    player2FrameId={opponentCosmetics.frameId}
                     player1Name={myPlayerName}
                     player2Name={opponentPlayerName}
                 />
@@ -921,6 +1102,12 @@ export default function GameArena() {
                     player2Score={opponentScore}
                     player1Streak={myStreak}
                     player2Streak={opponentStreak}
+                    player1AvatarId={myCosmetics.avatarId}
+                    player1FrameId={myCosmetics.frameId}
+                    player1TitleId={myCosmetics.titleId}
+                    player2AvatarId={opponentCosmetics.avatarId}
+                    player2FrameId={opponentCosmetics.frameId}
+                    player2TitleId={opponentCosmetics.titleId}
                 />
 
                 {/* Timer */}
@@ -944,7 +1131,6 @@ export default function GameArena() {
                             : ''
                     }`}
                 >
-                    {/* Floating Score Combat Text Popups */}
                     {floatingScoreText && (
                         <div
                             aria-live="polite"
@@ -965,7 +1151,6 @@ export default function GameArena() {
                         {currentQuestion.question_text}
                     </h2>
 
-                    {/* Retry Banner on Submission Network Failure */}
                     {submitError && pendingSubmission && (
                         <div className="mb-4 p-3 rounded-xl bg-burgundy/10 border border-burgundy/40 text-burgundy text-xs font-serif flex items-center justify-between gap-3">
                             <span>{submitError}</span>
@@ -979,7 +1164,6 @@ export default function GameArena() {
                         </div>
                     )}
 
-                    {/* Wooden Option Tile Buttons */}
                     <div className="space-y-3">
                         {currentQuestion.options.map((option, index) => {
                             const isSelected = selectedAnswer === index
@@ -1021,7 +1205,6 @@ export default function GameArena() {
                         })}
                     </div>
 
-                    {/* Feedback Explanation */}
                     {showFeedback && (
                         <div className="mt-6 animate-slide-up" aria-live="polite">
                             <div
@@ -1044,7 +1227,6 @@ export default function GameArena() {
                     )}
                 </div>
 
-                {/* Streak multiplier indicator */}
                 {myStreak > 0 && !showFeedback && (
                     <div className="text-center font-serif text-gold font-bold animate-pulse text-sm">
                         🪙 {getStreakText(myStreak)} Streak Multiplier Active!

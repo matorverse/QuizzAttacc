@@ -7,6 +7,7 @@ import './index.css'
 
 // Lazy loaded page components for optimal bundle splitting
 const Home = lazy(() => import('./pages/Home'))
+const Profile = lazy(() => import('./pages/Profile'))
 const CreateRoom = lazy(() => import('./pages/CreateRoom'))
 const JoinRoom = lazy(() => import('./pages/JoinRoom'))
 const GameArena = lazy(() => import('./pages/GameArena'))
@@ -45,6 +46,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
                     <Suspense fallback={<PageLoader />}>
                         <Routes>
                             <Route path="/" element={<Home />} />
+                            <Route path="/profile" element={<Profile />} />
                             <Route path="/create" element={<CreateRoom />} />
                             <Route path="/join" element={<JoinRoom />} />
                             <Route path="/game/:matchId" element={<GameArena />} />

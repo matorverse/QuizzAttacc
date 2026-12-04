@@ -16,6 +16,7 @@ export interface LocalRoom {
     difficulty: string
     question_count: number
     time_per_question: number
+    table_theme: string
     created_at: string
 }
 
@@ -43,9 +44,16 @@ export interface LocalMatch {
     player2_id?: string
     player1_name: string
     player2_name?: string
+    p1_avatar_id: string
+    p1_frame_id: string
+    p1_title_id: string
+    p2_avatar_id?: string
+    p2_frame_id?: string
+    p2_title_id?: string
     topic: string
     difficulty: string
     time_per_question: number
+    table_theme: string
     status: 'waiting' | 'active' | 'finished' | 'abandoned'
     questions: OfflineQuestion[]
     p1_scores: Record<string, LocalScoreEntry>
@@ -163,6 +171,10 @@ export function createLocalDuel(formData: {
     difficulty: string
     questionCount: number
     timePerQuestion: number
+    avatarId?: string
+    frameId?: string
+    titleId?: string
+    tableTheme?: string
 }) {
     pruneExpiredLocalDuels()
 
@@ -184,6 +196,7 @@ export function createLocalDuel(formData: {
 
     const questions = getOfflineQuestions(formData.topic, formData.difficulty, formData.questionCount)
     const nowIso = new Date().toISOString()
+    const tableTheme = formData.tableTheme || 'mahogany'
 
     const room: LocalRoom = {
         id: roomId,
@@ -193,6 +206,7 @@ export function createLocalDuel(formData: {
         difficulty: formData.difficulty,
         question_count: formData.questionCount,
         time_per_question: formData.timePerQuestion,
+        table_theme: tableTheme,
         created_at: nowIso,
     }
 
@@ -202,9 +216,13 @@ export function createLocalDuel(formData: {
         room_code: roomCode,
         player1_id: playerId,
         player1_name: cleanName,
+        p1_avatar_id: formData.avatarId || 'swords',
+        p1_frame_id: formData.frameId || 'brass',
+        p1_title_id: formData.titleId || 'tavern_guest',
         topic: formData.topic,
         difficulty: formData.difficulty,
         time_per_question: formData.timePerQuestion,
+        table_theme: tableTheme,
         status: 'waiting',
         questions,
         p1_scores: {},
@@ -230,6 +248,7 @@ export function createLocalDuel(formData: {
             difficulty: formData.difficulty,
             questionCount: formData.questionCount,
             timePerQuestion: formData.timePerQuestion,
+            tableTheme,
         },
     }
 }
@@ -245,7 +264,11 @@ export function cancelLocalWaitingRoom(matchId: string): void {
 }
 
 // Local Room Joining
-export function joinLocalDuel(displayName: string, rawCode: string) {
+export function joinLocalDuel(
+    displayName: string,
+    rawCode: string,
+    cosmetics?: { avatarId?: string; frameId?: string; titleId?: string }
+) {
     pruneExpiredLocalDuels()
 
     const cleanName = displayName.trim()
@@ -277,6 +300,9 @@ export function joinLocalDuel(displayName: string, rawCode: string) {
     const playerId = generateId('local-p2')
     match.player2_id = playerId
     match.player2_name = cleanName
+    match.p2_avatar_id = cosmetics?.avatarId || 'swords'
+    match.p2_frame_id = cosmetics?.frameId || 'brass'
+    match.p2_title_id = cosmetics?.titleId || 'tavern_guest'
     match.status = 'active'
     match.started_at = new Date().toISOString()
 
@@ -289,6 +315,7 @@ export function joinLocalDuel(displayName: string, rawCode: string) {
     })
 
     const timePerQuestion = match.time_per_question || room?.time_per_question || 15
+    const tableTheme = match.table_theme || room?.table_theme || 'mahogany'
 
     return {
         success: true,
@@ -297,17 +324,20 @@ export function joinLocalDuel(displayName: string, rawCode: string) {
         opponent: {
             id: match.player1_id,
             displayName: match.player1_name,
+            avatarId: match.p1_avatar_id || 'swords',
+            frameId: match.p1_frame_id || 'brass',
+            titleId: match.p1_title_id || 'tavern_guest',
         },
         roomSettings: {
             topic: match.topic || room?.topic || match.questions[0]?.topic || 'General Knowledge',
             difficulty: match.difficulty || room?.difficulty || match.questions[0]?.difficulty || 'medium',
             questionCount: match.questions.length,
             timePerQuestion,
+            tableTheme,
         },
     }
 }
 
-// Retrieve local match questions (zero-knowledge: correct_answer_index stripped)
 export function getLocalPublicQuestions(matchId: string) {
     const match = getLocalMatch(matchId)
     if (!match) return []
@@ -334,7 +364,7 @@ export function getLocalMatch(matchId: string): LocalMatch | null {
     }
 }
 
-// Restore complete local arena snapshot (fixes score/question reset on refresh)
+// Restore complete local arena snapshot (fixes score/question reset on refresh & passes cosmetics)
 export function getLocalArenaSnapshot(matchId: string, playerId: string) {
     const match = getLocalMatch(matchId)
     if (!match) return null
@@ -353,7 +383,17 @@ export function getLocalArenaSnapshot(matchId: string, playerId: string) {
     return {
         status: match.status,
         myName: isPlayer1 ? match.player1_name : match.player2_name || 'Guest',
+        myAvatarId: isPlayer1 ? match.p1_avatar_id || 'swords' : match.p2_avatar_id || 'swords',
+        myFrameId: isPlayer1 ? match.p1_frame_id || 'brass' : match.p2_frame_id || 'brass',
+        myTitleId: isPlayer1 ? match.p1_title_id || 'tavern_guest' : match.p2_title_id || 'tavern_guest',
         opponentName: isPlayer1 ? match.player2_name || 'Opponent' : match.player1_name,
+        opponentAvatarId: isPlayer1 ? match.p2_avatar_id || 'swords' : match.p1_avatar_id || 'swords',
+        opponentFrameId: isPlayer1 ? match.p2_frame_id || 'brass' : match.p1_frame_id || 'brass',
+        opponentTitleId: isPlayer1 ? match.p2_title_id || 'tavern_guest' : match.p1_title_id || 'tavern_guest',
+        tableTheme: match.table_theme || 'mahogany',
+        topic: match.topic || match.questions[0]?.topic || 'General Knowledge',
+        difficulty: match.difficulty || match.questions[0]?.difficulty || 'medium',
+        h2h: { myWins: 0, opponentWins: 0, ties: 0 },
         myScore,
         opponentScore,
         myStreak: isPlayer1 ? (match.p1_streak ?? 0) : (match.p2_streak ?? 0),
@@ -390,7 +430,6 @@ export function submitLocalAnswer(params: {
     const existingAnswers = isPlayer1 ? match.p1_answers : match.p2_answers
     const existingScores = isPlayer1 ? match.p1_scores : match.p2_scores
 
-    // Idempotency guard
     if (existingAnswers[params.questionId]) {
         const prevAns = existingAnswers[params.questionId]
         const prevScore = existingScores[params.questionId]
@@ -499,7 +538,6 @@ export function submitLocalAnswer(params: {
     }
 }
 
-// Forfeit local match
 export function forfeitLocalMatch(matchId: string, playerId: string, voluntary: boolean = false) {
     const match = getLocalMatch(matchId)
     if (!match) return { success: false, error: 'Match not found' }

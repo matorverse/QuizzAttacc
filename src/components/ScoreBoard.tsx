@@ -1,5 +1,7 @@
 import { memo } from 'react'
-import { getPlayerAvatar, getStreakText, formatScore } from '../lib/gameLogic'
+import { getStreakText, formatScore } from '../lib/gameLogic'
+import { getTitleOption } from '../lib/cosmetics'
+import PlayerBadge from './PlayerBadge'
 
 interface ScoreBoardProps {
     player1Name: string
@@ -8,6 +10,12 @@ interface ScoreBoardProps {
     player2Score: number
     player1Streak: number
     player2Streak: number
+    player1AvatarId?: string | null
+    player1FrameId?: string | null
+    player1TitleId?: string | null
+    player2AvatarId?: string | null
+    player2FrameId?: string | null
+    player2TitleId?: string | null
 }
 
 function ScoreBoard({
@@ -17,6 +25,12 @@ function ScoreBoard({
     player2Score,
     player1Streak,
     player2Streak,
+    player1AvatarId,
+    player1FrameId,
+    player1TitleId,
+    player2AvatarId,
+    player2FrameId,
+    player2TitleId,
 }: ScoreBoardProps) {
     const scoreDiff = player1Score - player2Score
     let leadBadge = '🤝 TIED MATCH'
@@ -30,15 +44,18 @@ function ScoreBoard({
     }
 
     return (
-        <div className="bg-wood-dark border-2 border-gold/40 rounded-2xl p-2.5 sm:p-4 md:p-5 mb-4 sm:mb-6 shadow-xl">
+        <div className="bg-wood-dark/95 border-2 border-gold/40 rounded-2xl p-2.5 sm:p-4 md:p-5 mb-4 sm:mb-6 shadow-xl">
             <div className="grid grid-cols-2 gap-2 sm:gap-4">
                 {/* Player 1 */}
                 <div className="flex items-center gap-2 sm:gap-3 bg-wood-medium/60 p-2 sm:p-3 rounded-xl border border-wood-light/40 min-w-0">
-                    <div className="w-9 h-9 sm:w-12 sm:h-12 bg-gradient-to-br from-gold to-gold-dark text-wood-darker border-2 border-gold-light rounded-full flex items-center justify-center font-serif font-bold text-sm sm:text-lg flex-shrink-0 shadow-md">
-                        {getPlayerAvatar(player1Name)}
-                    </div>
+                    <PlayerBadge avatarId={player1AvatarId} frameId={player1FrameId} size="md" />
                     <div className="flex-1 min-w-0">
                         <div className="font-serif font-bold text-parchment truncate text-xs sm:text-sm md:text-base">{player1Name}</div>
+                        {player1TitleId && (
+                            <div className="text-[9px] sm:text-[10px] font-serif text-parchment-muted uppercase tracking-wider truncate">
+                                {getTitleOption(player1TitleId).label}
+                            </div>
+                        )}
                         <div className="text-base sm:text-xl md:text-2xl font-serif font-bold text-gold-light tracking-wide truncate">
                             {formatScore(player1Score)}
                         </div>
@@ -52,11 +69,14 @@ function ScoreBoard({
 
                 {/* Player 2 */}
                 <div className="flex items-center gap-2 sm:gap-3 flex-row-reverse bg-wood-medium/60 p-2 sm:p-3 rounded-xl border border-wood-light/40 min-w-0">
-                    <div className="w-9 h-9 sm:w-12 sm:h-12 bg-gradient-to-br from-wood-light to-wood-medium text-gold border-2 border-gold/50 rounded-full flex items-center justify-center font-serif font-bold text-sm sm:text-lg flex-shrink-0 shadow-md">
-                        {getPlayerAvatar(player2Name)}
-                    </div>
+                    <PlayerBadge avatarId={player2AvatarId} frameId={player2FrameId} size="md" />
                     <div className="flex-1 min-w-0 text-right">
                         <div className="font-serif font-bold text-parchment truncate text-xs sm:text-sm md:text-base">{player2Name}</div>
+                        {player2TitleId && (
+                            <div className="text-[9px] sm:text-[10px] font-serif text-parchment-muted uppercase tracking-wider truncate">
+                                {getTitleOption(player2TitleId).label}
+                            </div>
+                        )}
                         <div className="text-base sm:text-xl md:text-2xl font-serif font-bold text-gold tracking-wide truncate">
                             {formatScore(player2Score)}
                         </div>

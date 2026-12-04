@@ -4,13 +4,16 @@ import { supabase, ensureAnonSession, MatchArenaState } from '../lib/supabase'
 import {
     saveGameState,
     saveDisplayName,
-    loadDisplayName,
+    loadLocalProfile,
+    saveLocalProfile,
     consumeRematchPreset,
     saveWaitingRoom,
     loadWaitingRoom,
     clearWaitingRoom,
     getPersistentIdentity,
+    savePersistentIdentity,
 } from '../lib/gameLogic'
+import { TABLE_THEMES, TableThemeId } from '../lib/cosmetics'
 
 const TOPICS = ['General Knowledge', 'Science', 'History', 'Pop Culture', 'Sports']
 const DIFFICULTIES = ['easy', 'medium', 'hard'] as const
@@ -44,13 +47,17 @@ export default function CreateRoom() {
     const localUnsubRef = useRef<(() => void) | null>(null)
     const navigatedRef = useRef(false)
 
-    const [formData, setFormData] = useState(() => ({
-        displayName: loadDisplayName(),
-        topic: TOPICS[0],
-        difficulty: 'medium' as (typeof DIFFICULTIES)[number],
-        questionCount: 10,
-        timePerQuestion: 15,
-    }))
+    const [formData, setFormData] = useState(() => {
+        const prof = loadLocalProfile()
+        return {
+            displayName: prof.displayName,
+            topic: TOPICS[0],
+            difficulty: 'medium' as (typeof DIFFICULTIES)[number],
+            questionCount: 10,
+            timePerQuestion: 15,
+            tableTheme: (prof.tableTheme as TableThemeId) || 'mahogany',
+        }
+    })
 
     const cleanupListeners = useCallback(() => {
         if (channelRef.current) {
@@ -95,6 +102,7 @@ export default function CreateRoom() {
                         p_match_id: matchId,
                         p_player_id: playerId,
                         p_player_secret: playerSecret ?? null,
+                        p_begin_question: false,
                     })
                     if (data?.success && data.match?.status === 'active') {
                         enterArena(matchId, data as MatchArenaState)
@@ -109,7 +117,6 @@ export default function CreateRoom() {
                 }
             }
 
-            // Immediate check in case guest joined before subscription settled
             void checkMatchActive()
 
             if (!pollIntervalRef.current) {
@@ -172,10 +179,10 @@ export default function CreateRoom() {
                 difficulty: preset.difficulty || prev.difficulty,
                 questionCount: preset.questionCount || prev.questionCount,
                 timePerQuestion: preset.timePerQuestion || prev.timePerQuestion,
+                tableTheme: (preset.tableTheme as TableThemeId) || prev.tableTheme,
             }))
         }
 
-        // Restore active waiting lobby across accidental page reloads
         const waiting = loadWaitingRoom()
         if (waiting) {
             setRoomCode(waiting.roomCode)
@@ -201,9 +208,19 @@ export default function CreateRoom() {
         setLoading(true)
         try {
             const cleanName = formData.displayName.trim()
+            const prof = loadLocalProfile()
             saveDisplayName(cleanName)
+            saveLocalProfile({ displayName: cleanName, tableTheme: formData.tableTheme })
+
             const { createLocalDuel } = await import('../lib/localDuel')
-            const localResult = createLocalDuel({ ...formData, displayName: cleanName })
+            const localResult = createLocalDuel({
+                ...formData,
+                displayName: cleanName,
+                avatarId: prof.avatarId,
+                frameId: prof.frameId,
+                titleId: prof.titleId,
+                tableTheme: formData.tableTheme,
+            })
 
             navigatedRef.current = false
             setRoomCode(localResult.roomCode)
@@ -255,6 +272,7 @@ export default function CreateRoom() {
         }
 
         saveDisplayName(cleanName)
+        saveLocalProfile({ displayName: cleanName, tableTheme: formData.tableTheme })
 
         if (typeof navigator !== 'undefined' && navigator.onLine === false) {
             await startLocalTable()
@@ -266,19 +284,20 @@ export default function CreateRoom() {
             await withTimeout(ensureAnonSession(), 3000, 'Auth setup timed out').catch(() => {})
 
             const persistent = getPersistentIdentity()
+            const localProf = loadLocalProfile()
             const payload = {
                 displayName: cleanName,
                 topic: formData.topic,
                 difficulty: formData.difficulty,
                 questionCount: formData.questionCount,
                 timePerQuestion: formData.timePerQuestion,
+                tableTheme: formData.tableTheme,
                 playerId: persistent?.playerId ?? null,
                 playerSecret: persistent?.playerSecret ?? null,
             }
 
             let result: any = null
 
-            // Primary fast path: single 1-RTT atomic PostgreSQL RPC
             const { data: rpcData, error: rpcError } = await withTimeout(
                 Promise.resolve(
                     supabase.rpc('create_room_and_match', {
@@ -289,6 +308,7 @@ export default function CreateRoom() {
                         p_time_per_question: payload.timePerQuestion,
                         p_player_id: payload.playerId,
                         p_player_secret: payload.playerSecret,
+                        p_table_theme: payload.tableTheme,
                     })
                 ),
                 8000,
@@ -301,7 +321,6 @@ export default function CreateRoom() {
                 }
                 result = rpcData
             } else {
-                // Edge function fallback if direct RPC unavailable
                 const { data: funcData, error: funcError } = await withTimeout(
                     supabase.functions.invoke('create-room', { body: payload }),
                     8000,
@@ -310,6 +329,20 @@ export default function CreateRoom() {
                 if (funcError) throw new Error(funcError.message || 'Unable to reach game server')
                 if (!funcData?.success) throw new Error(funcData?.error || 'Failed to create room')
                 result = funcData
+            }
+
+            // Ensure player's saved crest/frame/title are synced on server if customized locally
+            if (result.playerId) {
+                savePersistentIdentity(result.playerId, result.playerSecret)
+                void supabase.rpc('update_player_profile', {
+                    p_player_id: result.playerId,
+                    p_display_name: cleanName,
+                    p_avatar_id: localProf.avatarId,
+                    p_frame_id: localProf.frameId,
+                    p_title_id: localProf.titleId,
+                    p_table_theme: formData.tableTheme,
+                    p_player_secret: result.playerSecret ?? null,
+                })
             }
 
             navigatedRef.current = false
@@ -406,7 +439,7 @@ export default function CreateRoom() {
                 })
                 return
             } catch {
-                // User cancelled or share unsupported; fall back to copying invite URL
+                // Fall back to copy
             }
         }
         await copyText(inviteUrl, 'link')
@@ -517,6 +550,32 @@ export default function CreateRoom() {
                                                 }`}
                                         >
                                             {time}s
+                                        </button>
+                                    ))}
+                                </div>
+                            </div>
+
+                            <div>
+                                <label className="block text-sm font-serif font-bold text-parchment-text mb-2">
+                                    Table Felt (Shared by Host)
+                                </label>
+                                <div className="grid grid-cols-2 gap-2">
+                                    {TABLE_THEMES.map((theme) => (
+                                        <button
+                                            key={theme.id}
+                                            type="button"
+                                            onClick={() => setFormData({ ...formData, tableTheme: theme.id })}
+                                            className={`py-2 px-2.5 rounded-xl border text-xs font-serif font-bold flex items-center gap-2 transition-all ${
+                                                formData.tableTheme === theme.id
+                                                    ? 'bg-wood-medium text-gold border-gold shadow-sm'
+                                                    : 'bg-parchment-dark/40 text-parchment-text border-parchment-border hover:bg-parchment'
+                                            }`}
+                                        >
+                                            <span
+                                                className="w-4 h-4 rounded-full border flex-shrink-0"
+                                                style={{ backgroundColor: theme.swatchColor, borderColor: theme.accentColor }}
+                                            />
+                                            <span className="truncate">{theme.name}</span>
                                         </button>
                                     ))}
                                 </div>

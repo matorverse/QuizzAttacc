@@ -1,4 +1,7 @@
 import { Link } from 'react-router-dom'
+import PlayerBadge from '../components/PlayerBadge'
+import { loadLocalProfile } from '../lib/gameLogic'
+import { getTitleOption } from '../lib/cosmetics'
 
 const preloadCreate = () => {
     void import('./CreateRoom')
@@ -8,12 +11,39 @@ const preloadJoin = () => {
     void import('./JoinRoom')
 }
 
+const preloadProfile = () => {
+    void import('./Profile')
+}
+
 export default function Home() {
+    const profile = loadLocalProfile()
+    const title = getTitleOption(profile.titleId)
+
     return (
         <div className="min-h-[100dvh] flex flex-col justify-center items-center py-6 px-4 sm:p-6 md:p-8">
             <div className="max-w-4xl w-full mx-auto">
+                {/* Profile Quick Pill */}
+                <div className="flex justify-end mb-4">
+                    <Link
+                        to="/profile"
+                        onMouseEnter={preloadProfile}
+                        onFocus={preloadProfile}
+                        className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-wood-dark/90 border border-gold/40 hover:border-gold transition-colors shadow-sm"
+                    >
+                        <PlayerBadge avatarId={profile.avatarId} frameId={profile.frameId} size="sm" />
+                        <div className="text-left leading-tight pr-1">
+                            <div className="text-xs font-serif font-bold text-gold-light">
+                                {profile.displayName || 'Tavern Guest'}
+                            </div>
+                            <div className="text-[10px] font-serif text-parchment-muted uppercase tracking-wider">
+                                {title.label} • Customize
+                            </div>
+                        </div>
+                    </Link>
+                </div>
+
                 {/* Hero Section */}
-                <div className="text-center mb-8 sm:mb-10 md:mb-14 animate-fade-in space-y-2.5 sm:space-y-3">
+                <div className="text-center mb-8 sm:mb-10 md:mb-12 animate-fade-in space-y-2.5 sm:space-y-3">
                     <div className="inline-block px-3 py-1 sm:px-4 sm:py-1.5 rounded-full bg-wood-dark border border-gold/40 text-gold text-[10px] sm:text-xs font-serif font-semibold tracking-widest uppercase mb-1 shadow-sm">
                         ⚔️ Tavern Quiz Hall ⚔️
                     </div>

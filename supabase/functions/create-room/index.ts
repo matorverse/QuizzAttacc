@@ -12,6 +12,14 @@ const ALLOWED_TOPICS = new Set([
   'History',
   'Pop Culture',
   'Sports',
+  'Movies',
+  'TV Shows',
+  'Video Games',
+  'Music',
+  'Anime & Manga',
+  'Mythology',
+  'Geography',
+  'Tech & Computing',
 ])
 
 serve(async (req) => {

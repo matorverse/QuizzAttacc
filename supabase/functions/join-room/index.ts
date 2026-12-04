@@ -34,6 +34,14 @@ const OPENTDB_CATEGORY_IDS: Record<string, number> = {
     'History': 23,
     'Pop Culture': 11,
     'Sports': 21,
+    'Movies': 11,
+    'TV Shows': 14,
+    'Video Games': 15,
+    'Music': 12,
+    'Anime & Manga': 31,
+    'Mythology': 20,
+    'Geography': 22,
+    'Tech & Computing': 18,
 }
 
 async function fetchAndSaveOpenTDBQuestions(serviceClient: any, topic: string, difficulty: string) {

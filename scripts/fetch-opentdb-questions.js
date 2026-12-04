@@ -11,6 +11,14 @@ const CATEGORY_MAP = [
   { topic: 'History', categoryIds: [23, 20] },           // History, Mythology
   { topic: 'Pop Culture', categoryIds: [11, 12, 14, 15] },// Film, Music, Television, Video Games
   { topic: 'Sports', categoryIds: [21] },                // Sports
+  { topic: 'Movies', categoryIds: [11] },                // Entertainment: Film
+  { topic: 'TV Shows', categoryIds: [14] },              // Entertainment: Television
+  { topic: 'Video Games', categoryIds: [15] },           // Entertainment: Video Games
+  { topic: 'Music', categoryIds: [12] },                 // Entertainment: Music
+  { topic: 'Anime & Manga', categoryIds: [31] },         // Japanese Anime & Manga
+  { topic: 'Mythology', categoryIds: [20] },             // Mythology
+  { topic: 'Geography', categoryIds: [22] },             // Geography
+  { topic: 'Tech & Computing', categoryIds: [18] },      // Science: Computers
 ]
 
 const DIFFICULTIES = ['easy', 'medium', 'hard']

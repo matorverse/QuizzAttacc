@@ -1,6 +1,8 @@
 // Curated offline trivia question deck for local tavern duels and connectivity fallback
 // 75 questions: 15 per topic (5 easy, 5 medium, 5 hard across all 5 topics)
 
+import { EXTRA_OFFLINE_QUESTIONS } from './offlineQuestionsExtra'
+
 export interface OfflineQuestion {
     id: string
     topic: string
@@ -12,6 +14,7 @@ export interface OfflineQuestion {
 }
 
 export const OFFLINE_QUESTIONS: OfflineQuestion[] = [
+    ...EXTRA_OFFLINE_QUESTIONS,
     // ==================== General Knowledge (15) ====================
     {
         id: 'q-gk-1',

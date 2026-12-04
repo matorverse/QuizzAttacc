@@ -2,6 +2,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { render, screen, fireEvent, act } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import JoinRoom from '../pages/JoinRoom'
+import CreateRoom from '../pages/CreateRoom'
 import BattleProgressBar from '../components/BattleProgressBar'
 import ErrorBoundary from '../components/ErrorBoundary'
 import VsSplash from '../components/VsSplash'
@@ -109,5 +110,31 @@ describe('UI components & regression checks', () => {
         expect(screen.getByText('Test render fault')).toBeTruthy()
         expect(screen.getByRole('button', { name: /Return to Tavern Hall/i })).toBeTruthy()
         consoleSpy.mockRestore()
+    })
+
+    it('CreateRoom lists all 13 original and expanded trivia topics', () => {
+        render(
+            <MemoryRouter>
+                <CreateRoom />
+            </MemoryRouter>
+        )
+
+        const topicSelect = screen.getByLabelText(/Topic/i) as HTMLSelectElement
+        const options = Array.from(topicSelect.options).map((o) => o.value)
+        expect(options).toEqual([
+            'General Knowledge',
+            'Science',
+            'History',
+            'Pop Culture',
+            'Sports',
+            'Movies',
+            'TV Shows',
+            'Video Games',
+            'Music',
+            'Anime & Manga',
+            'Mythology',
+            'Geography',
+            'Tech & Computing',
+        ])
     })
 })

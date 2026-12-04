@@ -15,7 +15,21 @@ import {
 } from '../lib/gameLogic'
 import { TABLE_THEMES, TableThemeId } from '../lib/cosmetics'
 
-const TOPICS = ['General Knowledge', 'Science', 'History', 'Pop Culture', 'Sports']
+const TOPICS = [
+  'General Knowledge',
+  'Science',
+  'History',
+  'Pop Culture',
+  'Sports',
+  'Movies',
+  'TV Shows',
+  'Video Games',
+  'Music',
+  'Anime & Manga',
+  'Mythology',
+  'Geography',
+  'Tech & Computing',
+]
 const DIFFICULTIES = ['easy', 'medium', 'hard'] as const
 const QUESTION_COUNTS = [5, 10, 15]
 const TIME_OPTIONS = [10, 15, 20, 30]

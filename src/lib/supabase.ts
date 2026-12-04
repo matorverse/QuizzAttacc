@@ -1,7 +1,13 @@
 import { createClient } from '@supabase/supabase-js'
 
-const rawUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim()
-const rawKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim()
+const DEFAULT_SUPABASE_URL = 'https://zssiwfkljhwyzjeawdix.supabase.co'
+const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_DHpnRTVaHb92Xnb9xquwTA_NfLOXCgG'
+
+const envUrl = (import.meta.env.VITE_SUPABASE_URL || '').trim()
+const envKey = (import.meta.env.VITE_SUPABASE_ANON_KEY || '').trim()
+
+const rawUrl = envUrl || DEFAULT_SUPABASE_URL
+const rawKey = envKey || DEFAULT_SUPABASE_PUBLISHABLE_KEY
 
 export const hasSupabaseConfig = Boolean(
     rawUrl &&

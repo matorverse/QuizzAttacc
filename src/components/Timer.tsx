@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef, memo } from 'react'
 import { getTimerColor, formatTime } from '../lib/gameLogic'
-import { playEmergencyTick } from '../lib/audio'
+import { playEmergencyTick, setBgmUrgent } from '../lib/audio'
 
 interface TimerProps {
     duration: number
@@ -31,11 +31,15 @@ function Timer({ duration, onTimeout, paused = false, startTime }: TimerProps) {
     }, [safeDuration, startTime])
 
     useEffect(() => {
-        if (paused) return
+        if (paused) {
+            setBgmUrgent(false)
+            return
+        }
 
         const checkTick = () => {
             const currentRemaining = calcRemaining()
             setRemaining((prev) => (prev === currentRemaining ? prev : currentRemaining))
+            setBgmUrgent(currentRemaining > 0 && currentRemaining <= 5)
 
             if (
                 currentRemaining > 0 &&
@@ -43,11 +47,12 @@ function Timer({ duration, onTimeout, paused = false, startTime }: TimerProps) {
                 lastTickedSecondRef.current !== currentRemaining
             ) {
                 lastTickedSecondRef.current = currentRemaining
-                playEmergencyTick()
+                playEmergencyTick(currentRemaining)
             }
 
             if (currentRemaining <= 0 && !timedOutRef.current) {
                 timedOutRef.current = true
+                setBgmUrgent(false)
                 onTimeoutRef.current()
             }
         }
@@ -55,7 +60,10 @@ function Timer({ duration, onTimeout, paused = false, startTime }: TimerProps) {
         checkTick()
         const interval = setInterval(checkTick, 250)
 
-        return () => clearInterval(interval)
+        return () => {
+            clearInterval(interval)
+            setBgmUrgent(false)
+        }
     }, [paused, startTime, safeDuration])
 
     const percentage = (remaining / safeDuration) * 100

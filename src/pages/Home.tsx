@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import PlayerBadge from '../components/PlayerBadge'
 import { loadLocalProfile } from '../lib/gameLogic'
 import { getTitleOption } from '../lib/cosmetics'
+import { playClick } from '../lib/audio'
 
 const preloadCreate = () => {
     void import('./CreateRoom')
@@ -26,6 +27,7 @@ export default function Home() {
                 <div className="flex justify-end mb-4">
                     <Link
                         to="/profile"
+                        onClick={() => playClick()}
                         onMouseEnter={preloadProfile}
                         onFocus={preloadProfile}
                         className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-wood-dark/90 border border-gold/40 hover:border-gold transition-colors shadow-sm"
@@ -64,6 +66,7 @@ export default function Home() {
                     <Link
                         to="/create"
                         className="group"
+                        onClick={() => playClick()}
                         onMouseEnter={preloadCreate}
                         onFocus={preloadCreate}
                     >
@@ -85,6 +88,7 @@ export default function Home() {
                     <Link
                         to="/join"
                         className="group"
+                        onClick={() => playClick()}
                         onMouseEnter={preloadJoin}
                         onFocus={preloadJoin}
                     >

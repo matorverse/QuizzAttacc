@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import PlayerBadge from './PlayerBadge'
 import { getTableThemeOption, getTitleOption } from '../lib/cosmetics'
+import { playVsIntro, playCountdownTick, playDuelStart } from '../lib/audio'
 
 export interface VsSplashPlayer {
     name: string
@@ -44,14 +45,22 @@ export default function VsSplash({
     const theme = getTableThemeOption(tableTheme)
 
     useEffect(() => {
+        playVsIntro()
+        playCountdownTick(3)
+        let lastTicked = 3
         const start = Date.now()
         const interval = setInterval(() => {
             const elapsed = Date.now() - start
             const rem = Math.max(0, Math.ceil((3000 - elapsed) / 1000))
             setSecondsLeft((prev) => (prev === rem ? prev : rem))
+            if (rem > 0 && rem < lastTicked) {
+                lastTicked = rem
+                playCountdownTick(rem)
+            }
             if (elapsed >= 3150 && !completedRef.current) {
                 completedRef.current = true
                 clearInterval(interval)
+                playDuelStart()
                 onCompleteRef.current()
             }
         }, 150)

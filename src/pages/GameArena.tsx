@@ -18,12 +18,15 @@ import {
 } from '../lib/gameLogic'
 import { getTableThemeOption } from '../lib/cosmetics'
 import {
-    playClick,
+    playAnswerLock,
     playCorrect,
     playIncorrect,
+    playTimeOut,
     playStreak,
-    isAudioMuted,
-    toggleAudioMute,
+    playScrollTurn,
+    playOpponentLockedIn,
+    setBgmScene,
+    preloadBgmTrack,
     triggerHaptic,
 } from '../lib/audio'
 import Timer from '../components/Timer'
@@ -31,6 +34,7 @@ import ScoreBoard from '../components/ScoreBoard'
 import ConnectionStatus from '../components/ConnectionStatus'
 import BattleProgressBar from '../components/BattleProgressBar'
 import VsSplash from '../components/VsSplash'
+import AudioControl from '../components/AudioControl'
 
 interface ArenaPlayerCosmetics {
     avatarId?: string | null
@@ -143,7 +147,6 @@ export default function GameArena() {
     const [floatingScoreText, setFloatingScoreText] = useState<string | null>(null)
 
     const [connectionState, setConnectionState] = useState<ConnectionState>('connected')
-    const [muted, setMuted] = useState(isAudioMuted())
 
     const creds = useMemo(() => getMatchCredentials(matchId), [matchId])
     const savedGame = useMemo(() => loadGameState(), [])
@@ -206,9 +209,11 @@ export default function GameArena() {
         setOpponentAnsweredCurrent(false)
         setFloatingScoreText(null)
         setLoading(false)
+        playScrollTurn()
 
         if (order >= totalQuestionsRef.current) {
             void import('./Results')
+            preloadBgmTrack('victory-fanfare')
         }
         return true
     }, [])
@@ -274,7 +279,10 @@ export default function GameArena() {
             if (state.progress) {
                 setOpponentQuestionOrder((prev) => Math.max(prev, state.progress!.opponentQuestionOrder))
                 if (state.progress.opponentAnsweredCount >= questionOrderRef.current) {
-                    setOpponentAnsweredCurrent(true)
+                    setOpponentAnsweredCurrent((prev) => {
+                        if (!prev) playOpponentLockedIn()
+                        return true
+                    })
                 }
                 const total = state.roomSettings?.questionCount ?? totalQuestionsRef.current
 
@@ -458,7 +466,10 @@ export default function GameArena() {
                         if (event === 'PLAYER_ANSWERED' && payload.playerId !== playerId) {
                             setOpponentQuestionOrder(payload.questionOrder || 1)
                             if (payload.questionOrder === questionOrderRef.current) {
-                                setOpponentAnsweredCurrent(true)
+                                setOpponentAnsweredCurrent((prev) => {
+                                    if (!prev) playOpponentLockedIn()
+                                    return true
+                                })
                             }
                         } else if (event === 'SCORE_UPDATED' && payload.playerId !== playerId) {
                             if (typeof payload.totalScore === 'number') {
@@ -554,7 +565,10 @@ export default function GameArena() {
                     const oppOrder = payload.payload?.questionOrder || 1
                     setOpponentQuestionOrder((prev) => Math.max(prev, oppOrder))
                     if (oppOrder === questionOrderRef.current) {
-                        setOpponentAnsweredCurrent(true)
+                        setOpponentAnsweredCurrent((prev) => {
+                            if (!prev) playOpponentLockedIn()
+                            return true
+                        })
                     }
                 }
             })
@@ -619,7 +633,9 @@ export default function GameArena() {
         if (!waitingForOpponent || !matchId) return
 
         let active = true
+        setBgmScene('waiting')
         void import('./Results')
+        preloadBgmTrack('victory-fanfare')
 
         const checkStatus = async () => {
             if (!active) return
@@ -818,7 +834,7 @@ export default function GameArena() {
                 triggerHaptic([40, 40])
                 const streak = verifiedScore?.currentStreak ?? myStreakRef.current + 1
                 if (streak >= 2) {
-                    playStreak()
+                    playStreak(streak)
                 } else {
                     playCorrect()
                 }
@@ -828,8 +844,13 @@ export default function GameArena() {
                 setFloatingScoreText(`+${totalPts} PTS${streakBonusText}`)
             } else {
                 triggerHaptic([100, 50, 100])
-                playIncorrect()
-                setFloatingScoreText(answerIndex === -1 || serverResult.timedOut ? '⌛ TIME OUT' : '✗ INCORRECT')
+                const timedOut = answerIndex === -1 || Boolean(serverResult.timedOut)
+                if (timedOut) {
+                    playTimeOut()
+                } else {
+                    playIncorrect()
+                }
+                setFloatingScoreText(timedOut ? '⌛ TIME OUT' : '✗ INCORRECT')
             }
 
             if (verifiedExplanation) {
@@ -865,7 +886,7 @@ export default function GameArena() {
             const q = currentQuestionRef.current
             if (submittingRef.current || selectedAnswerRef.current !== null || !q) return
 
-            playClick()
+            playAnswerLock()
             setSelectedAnswer(answerIndex)
             setSubmitting(true)
             submittingRef.current = true
@@ -1036,6 +1057,7 @@ export default function GameArena() {
                 <div className="max-w-xl w-full">
                     <div className="flex items-center justify-between mb-6">
                         <ConnectionStatus state={connectionState} />
+                        <AudioControl variant="header" />
                     </div>
 
                     <ScoreBoard
@@ -1122,14 +1144,7 @@ export default function GameArena() {
                         )}
                     </div>
                     <div className="flex items-center gap-3">
-                        <button
-                            type="button"
-                            onClick={() => setMuted(toggleAudioMute())}
-                            className="px-2.5 py-1 rounded-lg bg-wood-medium/70 text-gold hover:text-gold-light border border-gold/40 text-xs font-serif transition-colors flex items-center gap-1 shadow-sm"
-                            title={muted ? 'Unmute Sound' : 'Mute Sound'}
-                        >
-                            {muted ? '🔇 Muted' : '🔊 Sound'}
-                        </button>
+                        <AudioControl variant="header" />
                         <ConnectionStatus state={connectionState} />
                     </div>
                 </div>

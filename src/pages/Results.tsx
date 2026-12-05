@@ -8,6 +8,7 @@ import {
     clearRematchPreset,
 } from '../lib/gameLogic'
 import { getTableThemeOption } from '../lib/cosmetics'
+import { playVictory, playTie, playDefeat, playClick } from '../lib/audio'
 import PlayerBadge from '../components/PlayerBadge'
 
 export default function Results() {
@@ -185,11 +186,15 @@ export default function Results() {
                 const matchCreds = getMatchCredentials(matchId)
                 const myId = matchCreds?.playerId || getPersistentPlayerId()
 
-                if (myId && payload.summary.winner_id) {
+                if (!payload.summary.winner_id) {
+                    playTie()
+                } else if (myId) {
                     const won = payload.summary.winner_id === myId
                     setIsWinner(won)
                     if (won) {
-                        import('../lib/audio').then((m) => m.playVictory()).catch(() => {})
+                        playVictory()
+                    } else {
+                        playDefeat()
                     }
                 }
             } catch (err: any) {
@@ -212,10 +217,12 @@ export default function Results() {
     const activeTheme = getTableThemeOption(tableTheme)
 
     const handleInstantRematch = () => {
+        playClick()
         navigate('/create')
     }
 
     const handleHostNewTable = () => {
+        playClick()
         clearRematchPreset()
         navigate('/create')
     }
@@ -399,7 +406,10 @@ export default function Results() {
                     </button>
                     <button
                         type="button"
-                        onClick={() => navigate('/profile')}
+                        onClick={() => {
+                            playClick()
+                            navigate('/profile')
+                        }}
                         className="btn-secondary flex items-center justify-center gap-2"
                     >
                         🪪 Profile
@@ -407,7 +417,10 @@ export default function Results() {
                     <button
                         type="button"
                         id="return-hall-btn"
-                        onClick={() => navigate('/')}
+                        onClick={() => {
+                            playClick()
+                            navigate('/')
+                        }}
                         className="btn-secondary flex items-center justify-center gap-2"
                     >
                         🏠 Return to Hall

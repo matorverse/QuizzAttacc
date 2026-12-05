@@ -22,6 +22,7 @@ import {
     normalizeAvatarId,
 } from '../lib/cosmetics'
 import PlayerBadge from '../components/PlayerBadge'
+import { playClick, playOptionTick, playEquip, playSaveChime } from '../lib/audio'
 
 const EMPTY_STATS: PlayerStatsSummary = {
     matchesPlayed: 0,
@@ -157,6 +158,7 @@ export default function Profile() {
 
         if (offlineMode || !playerId) {
             setSaving(false)
+            playSaveChime()
             setSaveStatus({ type: 'ok', msg: 'Saved to local tavern ledger.' })
             return
         }
@@ -181,6 +183,7 @@ export default function Profile() {
             }
 
             setDisplayName(cleanName)
+            playSaveChime()
             setSaveStatus({ type: 'ok', msg: 'Tavern profile saved!' })
         } catch {
             setSaveStatus({ type: 'err', msg: 'Network error — saved locally.' })
@@ -224,7 +227,10 @@ export default function Profile() {
                 <div className="flex items-center justify-between gap-3">
                     <button
                         type="button"
-                        onClick={() => navigate('/')}
+                        onClick={() => {
+                            playClick()
+                            navigate('/')
+                        }}
                         className="text-parchment-muted hover:text-gold transition-colors flex items-center gap-2 font-serif text-sm"
                     >
                         ← Back to Hall
@@ -260,7 +266,14 @@ export default function Profile() {
                     </div>
 
                     <div className="flex gap-2">
-                        <button type="button" onClick={() => navigate('/create')} className="btn-primary text-xs sm:text-sm py-2.5 px-4">
+                        <button
+                            type="button"
+                            onClick={() => {
+                                playClick()
+                                navigate('/create')
+                            }}
+                            className="btn-primary text-xs sm:text-sm py-2.5 px-4"
+                        >
                             ⚔️ Host Duel
                         </button>
                     </div>
@@ -302,7 +315,10 @@ export default function Profile() {
                                 <button
                                     key={tab.id}
                                     type="button"
-                                    onClick={() => setActiveTab(tab.id)}
+                                    onClick={() => {
+                                        playOptionTick()
+                                        setActiveTab(tab.id)
+                                    }}
                                     className={`py-2 px-2 rounded-lg text-xs font-serif font-bold transition-all ${
                                         activeTab === tab.id
                                             ? 'bg-wood-medium text-gold shadow-sm'
@@ -322,7 +338,10 @@ export default function Profile() {
                                         <button
                                             key={crest.id}
                                             type="button"
-                                            onClick={() => setAvatarId(crest.id)}
+                                            onClick={() => {
+                                                playEquip()
+                                                setAvatarId(crest.id)
+                                            }}
                                             className={`p-3 rounded-xl border-2 flex flex-col items-center gap-2 text-center transition-all ${
                                                 active
                                                     ? 'bg-wood-dark text-gold-light border-gold shadow-md'
@@ -345,7 +364,10 @@ export default function Profile() {
                                         <button
                                             key={frame.id}
                                             type="button"
-                                            onClick={() => setFrameId(frame.id)}
+                                            onClick={() => {
+                                                playEquip()
+                                                setFrameId(frame.id)
+                                            }}
                                             className={`p-3 rounded-xl border-2 flex items-center gap-3 text-left transition-all ${
                                                 active
                                                     ? 'bg-wood-dark text-gold-light border-gold shadow-md'
@@ -368,7 +390,10 @@ export default function Profile() {
                                         <button
                                             key={title.id}
                                             type="button"
-                                            onClick={() => setTitleId(title.id)}
+                                            onClick={() => {
+                                                playEquip()
+                                                setTitleId(title.id)
+                                            }}
                                             className={`p-3 rounded-xl border-2 text-left transition-all ${
                                                 active
                                                     ? 'bg-wood-dark text-gold-light border-gold shadow-md'
@@ -397,7 +422,10 @@ export default function Profile() {
                                             <button
                                                 key={theme.id}
                                                 type="button"
-                                                onClick={() => setTableTheme(theme.id)}
+                                                onClick={() => {
+                                                    playEquip()
+                                                    setTableTheme(theme.id)
+                                                }}
                                                 className={`p-3 rounded-xl border-2 flex items-center gap-3 text-left transition-all ${
                                                     active
                                                         ? 'bg-wood-dark text-gold-light border-gold shadow-md'

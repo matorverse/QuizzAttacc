@@ -1,7 +1,9 @@
-import React, { lazy, Suspense } from 'react'
+import React, { lazy, Suspense, useEffect } from 'react'
 import ReactDOM from 'react-dom/client'
-import { BrowserRouter, Routes, Route } from 'react-router-dom'
+import { BrowserRouter, Routes, Route, useLocation } from 'react-router-dom'
 import ErrorBoundary from './components/ErrorBoundary'
+import AudioControl from './components/AudioControl'
+import { setBgmScene } from './lib/audio'
 import { hasSupabaseConfig } from './lib/supabase'
 import './index.css'
 
@@ -21,6 +23,22 @@ const PageLoader = () => (
         </div>
     </div>
 )
+
+const AudioSceneRouter = () => {
+    const location = useLocation()
+
+    useEffect(() => {
+        if (location.pathname.startsWith('/game/')) {
+            setBgmScene('duel')
+        } else if (location.pathname.startsWith('/results/')) {
+            setBgmScene('results')
+        } else {
+            setBgmScene('hall')
+        }
+    }, [location.pathname])
+
+    return <AudioControl variant="floating" />
+}
 
 const ConfigError = () => (
     <div className="min-h-[100dvh] bg-wood-darker text-parchment flex items-center justify-center p-4">
@@ -43,6 +61,7 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
         {hasSupabaseConfig ? (
             <ErrorBoundary>
                 <BrowserRouter>
+                    <AudioSceneRouter />
                     <Suspense fallback={<PageLoader />}>
                         <Routes>
                             <Route path="/" element={<Home />} />

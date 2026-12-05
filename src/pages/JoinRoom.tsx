@@ -12,6 +12,7 @@ import {
     savePersistentIdentity,
     clearWaitingRoom,
 } from '../lib/gameLogic'
+import { playClick, playOpponentJoined } from '../lib/audio'
 
 function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
     let timer: ReturnType<typeof setTimeout>
@@ -62,6 +63,7 @@ export default function JoinRoom() {
         }))
 
         clearWaitingRoom()
+        playOpponentJoined()
         saveGameState({
             matchId: localResult.matchId,
             playerId: localResult.playerId,
@@ -203,6 +205,7 @@ export default function JoinRoom() {
             }
 
             clearWaitingRoom()
+            playOpponentJoined()
             saveGameState({
                 matchId: result.matchId,
                 playerId: result.playerId,
@@ -249,7 +252,10 @@ export default function JoinRoom() {
             <div className="max-w-md w-full">
                 <button
                     type="button"
-                    onClick={() => navigate('/')}
+                    onClick={() => {
+                        playClick()
+                        navigate('/')
+                    }}
                     className="mb-4 text-parchment-muted hover:text-gold transition-colors flex items-center gap-2 font-serif text-sm"
                 >
                     ← Back to Hall

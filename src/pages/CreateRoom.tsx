@@ -14,6 +14,15 @@ import {
     savePersistentIdentity,
 } from '../lib/gameLogic'
 import { TABLE_THEMES, TableThemeId } from '../lib/cosmetics'
+import {
+    playClick,
+    playOptionTick,
+    playRoomCreated,
+    playCopyCode,
+    playOpponentJoined,
+    setBgmScene,
+    preloadBgmTrack,
+} from '../lib/audio'
 
 const TOPICS = [
   'General Knowledge',
@@ -94,6 +103,7 @@ export default function CreateRoom() {
         (matchId: string, arenaPrefetch?: MatchArenaState | null) => {
             if (navigatedRef.current) return
             navigatedRef.current = true
+            playOpponentJoined()
             cleanupListeners()
             clearWaitingRoom()
             navigate(`/game/${matchId}`, {
@@ -269,6 +279,9 @@ export default function CreateRoom() {
             })
 
             await attachLocalWaitListeners(localResult.matchId)
+            playRoomCreated()
+            setBgmScene('waiting')
+            preloadBgmTrack('arcane-duel')
         } catch (localErr: any) {
             setError(localErr?.message || 'Failed to create local duel')
         } finally {
@@ -394,6 +407,9 @@ export default function CreateRoom() {
             })
 
             attachRemoteWaitListeners(result.matchId, result.playerId, result.playerSecret)
+            playRoomCreated()
+            setBgmScene('waiting')
+            preloadBgmTrack('arcane-duel')
         } catch (err: any) {
             const msg = err?.message || 'Unable to reach remote tavern server.'
             setError(msg)
@@ -410,6 +426,8 @@ export default function CreateRoom() {
     }
 
     const handleCancelTable = async () => {
+        playClick()
+        setBgmScene('hall')
         cleanupListeners()
         clearWaitingRoom()
         if (activeMatchId && activePlayerId) {
@@ -438,6 +456,7 @@ export default function CreateRoom() {
     const copyText = async (text: string, type: 'code' | 'link') => {
         try {
             await navigator.clipboard.writeText(text)
+            playCopyCode()
             setCopiedType(type)
             setTimeout(() => setCopiedType((prev) => (prev === type ? null : prev)), 2000)
         } catch {
@@ -466,7 +485,10 @@ export default function CreateRoom() {
             <div className="max-w-md w-full">
                 <button
                     type="button"
-                    onClick={() => navigate('/')}
+                    onClick={() => {
+                        playClick()
+                        navigate('/')
+                    }}
                     className="mb-4 text-parchment-muted hover:text-gold transition-colors flex items-center gap-2 font-serif text-sm"
                 >
                     ← Back to Hall
@@ -504,7 +526,10 @@ export default function CreateRoom() {
                                     id="create-topic"
                                     className="input"
                                     value={formData.topic}
-                                    onChange={(e) => setFormData({ ...formData, topic: e.target.value })}
+                                    onChange={(e) => {
+                                        playOptionTick()
+                                        setFormData({ ...formData, topic: e.target.value })
+                                    }}
                                 >
                                     {TOPICS.map((topic) => (
                                         <option key={topic} value={topic}>
@@ -521,7 +546,10 @@ export default function CreateRoom() {
                                         <button
                                             key={diff}
                                             type="button"
-                                            onClick={() => setFormData({ ...formData, difficulty: diff })}
+                                            onClick={() => {
+                                                playOptionTick()
+                                                setFormData({ ...formData, difficulty: diff })
+                                            }}
                                             className={`py-2 px-3 rounded-xl border text-xs font-serif font-bold capitalize transition-all ${formData.difficulty === diff
                                                 ? 'bg-wood-medium text-gold border-gold shadow-sm'
                                                 : 'bg-parchment-dark/40 text-parchment-text border-parchment-border hover:bg-parchment'
@@ -540,7 +568,10 @@ export default function CreateRoom() {
                                         <button
                                             key={count}
                                             type="button"
-                                            onClick={() => setFormData({ ...formData, questionCount: count })}
+                                            onClick={() => {
+                                                playOptionTick()
+                                                setFormData({ ...formData, questionCount: count })
+                                            }}
                                             className={`py-2 px-3 rounded-xl border text-xs font-serif font-bold transition-all ${formData.questionCount === count
                                                 ? 'bg-wood-medium text-gold border-gold shadow-sm'
                                                 : 'bg-parchment-dark/40 text-parchment-text border-parchment-border hover:bg-parchment'
@@ -559,7 +590,10 @@ export default function CreateRoom() {
                                         <button
                                             key={time}
                                             type="button"
-                                            onClick={() => setFormData({ ...formData, timePerQuestion: time })}
+                                            onClick={() => {
+                                                playOptionTick()
+                                                setFormData({ ...formData, timePerQuestion: time })
+                                            }}
                                             className={`py-2 px-3 rounded-xl border text-xs font-serif font-bold transition-all ${formData.timePerQuestion === time
                                                 ? 'bg-wood-medium text-gold border-gold shadow-sm'
                                                 : 'bg-parchment-dark/40 text-parchment-text border-parchment-border hover:bg-parchment'
@@ -580,7 +614,10 @@ export default function CreateRoom() {
                                         <button
                                             key={theme.id}
                                             type="button"
-                                            onClick={() => setFormData({ ...formData, tableTheme: theme.id })}
+                                            onClick={() => {
+                                                playOptionTick()
+                                                setFormData({ ...formData, tableTheme: theme.id })
+                                            }}
                                             className={`py-2 px-2.5 rounded-xl border text-xs font-serif font-bold flex items-center gap-2 transition-all ${
                                                 formData.tableTheme === theme.id
                                                     ? 'bg-wood-medium text-gold border-gold shadow-sm'

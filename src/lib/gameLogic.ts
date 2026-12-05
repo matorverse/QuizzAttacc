@@ -1,23 +1,5 @@
 // Game state management and utility functions for QuizzAttacc
 
-export const TRIVIA_TOPICS = [
-    'General Knowledge',
-    'Science',
-    'History',
-    'Pop Culture',
-    'Sports',
-    'Movies',
-    'TV Shows',
-    'Video Games',
-    'Music',
-    'Anime & Manga',
-    'Mythology',
-    'Geography',
-    'Tech & Computing',
-    'Comics',
-    'Marvel',
-] as const
-
 export interface GameState {
     matchId: string
     playerId: string

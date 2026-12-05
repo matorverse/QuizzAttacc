@@ -107,30 +107,6 @@ export default function Home() {
                     </Link>
                 </div>
 
-                {/* Features Scroll */}
-                <div className="card-parchment animate-slide-up">
-                    <h3 className="text-sm sm:text-lg font-serif font-bold mb-4 sm:mb-6 text-center text-parchment-text uppercase tracking-widest border-b border-parchment-border pb-3">
-                        📜 How The Battle Unfolds 📜
-                    </h3>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6 text-sm">
-                        <div className="text-center space-y-1.5 sm:space-y-2">
-                            <div className="text-2xl sm:text-3xl mb-0.5">⚡</div>
-                            <div className="font-serif font-bold text-parchment-text text-sm sm:text-base">Real-Time Duels</div>
-                            <div className="text-parchment-muted font-body text-xs leading-relaxed">Instant live scoring and synchronized question progression</div>
-                        </div>
-                        <div className="text-center space-y-1.5 sm:space-y-2">
-                            <div className="text-2xl sm:text-3xl mb-0.5">⚖️</div>
-                            <div className="font-serif font-bold text-parchment-text text-sm sm:text-base">Authoritative Logic</div>
-                            <div className="text-parchment-muted font-body text-xs leading-relaxed">Server-side time validation and zero-trust anti-cheat audit trails</div>
-                        </div>
-                        <div className="text-center space-y-1.5 sm:space-y-2">
-                            <div className="text-2xl sm:text-3xl mb-0.5">🪙</div>
-                            <div className="font-serif font-bold text-parchment-text text-sm sm:text-base">Brass Combo Streaks</div>
-                            <div className="text-parchment-muted font-body text-xs leading-relaxed">String together correct answers for up to 1.3x score multipliers</div>
-                        </div>
-                    </div>
-                </div>
-
                 {/* Footer */}
                 <div className="text-center mt-6 sm:mt-8 text-parchment-muted/60 text-[10px] sm:text-xs font-serif">
                     <p>Crafted for Cozy Friends Trivia • Supabase • React • Tailwind CSS</p>

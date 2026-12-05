@@ -261,8 +261,8 @@ export default function GameArena() {
             }
 
             if (state.scores) {
-                setMyScore(state.scores.myScore)
-                setOpponentScore(state.scores.opponentScore)
+                setMyScore((prev) => Math.max(prev, state.scores!.myScore))
+                setOpponentScore((prev) => Math.max(prev, state.scores!.opponentScore))
                 setMyStreak(state.scores.myStreak)
                 setOpponentStreak(state.scores.opponentStreak)
             }
@@ -272,7 +272,10 @@ export default function GameArena() {
             }
 
             if (state.progress) {
-                setOpponentQuestionOrder(state.progress.opponentQuestionOrder)
+                setOpponentQuestionOrder((prev) => Math.max(prev, state.progress!.opponentQuestionOrder))
+                if (state.progress.opponentAnsweredCount >= questionOrderRef.current) {
+                    setOpponentAnsweredCurrent(true)
+                }
                 const total = state.roomSettings?.questionCount ?? totalQuestionsRef.current
 
                 if (hydrateQuestion) {
@@ -358,6 +361,16 @@ export default function GameArena() {
             navigate('/')
             return
         }
+
+        setMyScore(0)
+        setOpponentScore(0)
+        setMyStreak(0)
+        setOpponentStreak(0)
+        setOpponentQuestionOrder(1)
+        setWaitingForOpponent(false)
+        setMatchAbandoned(false)
+        processedScoreIdsRef.current.clear()
+        finishingRef.current = false
 
         if (savedGame?.matchId === matchId) {
             if (savedGame.totalQuestions) {
@@ -514,17 +527,10 @@ export default function GameArena() {
                     filter: `match_id=eq.${matchId}`,
                 },
                 (payload) => {
-                    const score = payload.new as MatchScore
+                    const score = payload.new as Partial<MatchScore>
                     if (!score?.id || processedScoreIdsRef.current.has(score.id)) return
                     processedScoreIdsRef.current.add(score.id)
-
-                    if (score.player_id === playerId) {
-                        setMyScore((prev) => prev + score.total_points)
-                        setMyStreak(score.current_streak)
-                    } else {
-                        setOpponentScore((prev) => prev + score.total_points)
-                        setOpponentStreak(score.current_streak)
-                    }
+                    void resyncRemoteState(false, false)
                 }
             )
             .on(
@@ -546,10 +552,23 @@ export default function GameArena() {
             .on('broadcast', { event: 'PLAYER_ANSWERED' }, (payload) => {
                 if (payload.payload?.playerId !== playerId) {
                     const oppOrder = payload.payload?.questionOrder || 1
-                    setOpponentQuestionOrder(oppOrder)
+                    setOpponentQuestionOrder((prev) => Math.max(prev, oppOrder))
                     if (oppOrder === questionOrderRef.current) {
                         setOpponentAnsweredCurrent(true)
                     }
+                }
+            })
+            .on('broadcast', { event: 'SCORE_UPDATED' }, (payload) => {
+                const p = payload.payload
+                if (!p || p.playerId === playerId) return
+                if (typeof p.totalScore === 'number') {
+                    setOpponentScore((prev) => Math.max(prev, p.totalScore))
+                }
+                if (typeof p.currentStreak === 'number') {
+                    setOpponentStreak(p.currentStreak)
+                }
+                if (typeof p.questionOrder === 'number') {
+                    setOpponentQuestionOrder((prev) => Math.max(prev, p.questionOrder))
                 }
             })
             .subscribe((status) => {
@@ -637,17 +656,22 @@ export default function GameArena() {
         }
     }, [waitingForOpponent, matchId, navigate, resyncRemoteState])
 
-    // Backup resync polling whenever Realtime connection fluctuates
+    // Active resync polling keeps live scores & opponent progress synced even if Realtime drops an event
     useEffect(() => {
-        if (!matchId || matchId.startsWith('match-') || connectionState === 'connected') return
+        if (!matchId || matchId.startsWith('match-') || showVsSplash || matchAbandoned || waitingForOpponent) {
+            return
+        }
 
-        void resyncRemoteState(false, false)
+        const pollMs = connectionState === 'connected' ? 4000 : 2500
+        if (connectionState !== 'connected') {
+            void resyncRemoteState(false, false)
+        }
         const interval = setInterval(() => {
             void resyncRemoteState(false, false)
-        }, 2500)
+        }, pollMs)
 
         return () => clearInterval(interval)
-    }, [matchId, connectionState, resyncRemoteState])
+    }, [matchId, connectionState, showVsSplash, matchAbandoned, waitingForOpponent, resyncRemoteState])
 
     const submitRemoteWithRetry = useCallback(
         async (
@@ -755,9 +779,39 @@ export default function GameArena() {
             setCorrectAnswerIndex(verifiedCorrectIndex)
             setShowFeedback(true)
 
-            if (matchId?.startsWith('match-') && verifiedScore) {
-                setMyScore((prev) => prev + (verifiedScore.totalPoints || 0))
-                setMyStreak(verifiedScore.currentStreak || 0)
+            if (matchId?.startsWith('match-')) {
+                if (verifiedScore) {
+                    setMyScore((prev) => prev + (verifiedScore.totalPoints || 0))
+                    setMyStreak(verifiedScore.currentStreak || 0)
+                }
+            } else {
+                if (serverResult.scoreId) {
+                    processedScoreIdsRef.current.add(serverResult.scoreId)
+                }
+                if (typeof serverResult.myTotalScore === 'number') {
+                    setMyScore((prev) => Math.max(prev, serverResult.myTotalScore!))
+                } else if (verifiedScore) {
+                    setMyScore((prev) => prev + (verifiedScore.totalPoints || 0))
+                }
+                if (typeof serverResult.opponentTotalScore === 'number') {
+                    setOpponentScore((prev) => Math.max(prev, serverResult.opponentTotalScore!))
+                }
+                if (verifiedScore) {
+                    setMyStreak(verifiedScore.currentStreak || 0)
+                }
+
+                if (arenaChannelRef.current) {
+                    void arenaChannelRef.current.send({
+                        type: 'broadcast',
+                        event: 'SCORE_UPDATED',
+                        payload: {
+                            playerId,
+                            totalScore: serverResult.myTotalScore,
+                            currentStreak: verifiedScore?.currentStreak ?? 0,
+                            questionOrder: questionOrderRef.current,
+                        },
+                    })
+                }
             }
 
             if (isAnsCorrect) {

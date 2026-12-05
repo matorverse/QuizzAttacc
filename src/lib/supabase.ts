@@ -217,6 +217,9 @@ export interface SubmitAnswerResponse {
     timedOut?: boolean
     correctAnswerIndex: number
     explanation?: string
+    scoreId?: string
+    myTotalScore?: number
+    opponentTotalScore?: number
     score: {
         basePoints: number
         timeBonus: number

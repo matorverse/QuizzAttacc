@@ -20,6 +20,8 @@ const ALLOWED_TOPICS = new Set([
   'Mythology',
   'Geography',
   'Tech & Computing',
+  'Comics',
+  'Marvel',
 ])
 
 serve(async (req) => {

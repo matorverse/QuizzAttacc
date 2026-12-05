@@ -2,9 +2,9 @@ import { describe, it, expect } from 'vitest'
 import { OFFLINE_QUESTIONS, getOfflineQuestions } from '../lib/offlineQuestions'
 
 describe('offlineQuestions deck and selection', () => {
-    it('contains 195 valid questions (15 per topic across all 13 topics and 3 difficulties)', () => {
-        expect(OFFLINE_QUESTIONS).toHaveLength(195)
-        expect(new Set(OFFLINE_QUESTIONS.map((q) => q.id)).size).toBe(195)
+    it('contains 225 valid questions (15 per topic across all 15 topics and 3 difficulties)', () => {
+        expect(OFFLINE_QUESTIONS).toHaveLength(225)
+        expect(new Set(OFFLINE_QUESTIONS.map((q) => q.id)).size).toBe(225)
 
         const topics = [
             'General Knowledge',
@@ -20,6 +20,8 @@ describe('offlineQuestions deck and selection', () => {
             'Mythology',
             'Geography',
             'Tech & Computing',
+            'Comics',
+            'Marvel',
         ]
         const seenTexts = new Set<string>()
         for (const topic of topics) {

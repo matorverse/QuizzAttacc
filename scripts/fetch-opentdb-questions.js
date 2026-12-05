@@ -19,6 +19,8 @@ const CATEGORY_MAP = [
   { topic: 'Mythology', categoryIds: [20] },             // Mythology
   { topic: 'Geography', categoryIds: [22] },             // Geography
   { topic: 'Tech & Computing', categoryIds: [18] },      // Science: Computers
+  { topic: 'Comics', categoryIds: [29] },                // Entertainment: Comics
+  { topic: 'Marvel', categoryIds: [29] },                // Entertainment: Comics (Marvel focus)
 ]
 
 const DIFFICULTIES = ['easy', 'medium', 'hard']

@@ -12,6 +12,7 @@ import {
     clearWaitingRoom,
     getPersistentIdentity,
     savePersistentIdentity,
+    TRIVIA_TOPICS,
 } from '../lib/gameLogic'
 import { TABLE_THEMES, TableThemeId } from '../lib/cosmetics'
 import {
@@ -24,23 +25,7 @@ import {
     preloadBgmTrack,
 } from '../lib/audio'
 
-const TOPICS = [
-  'General Knowledge',
-  'Science',
-  'History',
-  'Pop Culture',
-  'Sports',
-  'Movies',
-  'TV Shows',
-  'Video Games',
-  'Music',
-  'Anime & Manga',
-  'Mythology',
-  'Geography',
-  'Tech & Computing',
-  'Comics',
-  'Marvel',
-]
+const TOPICS = TRIVIA_TOPICS
 const DIFFICULTIES = ['easy', 'medium', 'hard'] as const
 const QUESTION_COUNTS = [5, 10, 15]
 const TIME_OPTIONS = [10, 15, 20, 30]
@@ -76,7 +61,7 @@ export default function CreateRoom() {
         const prof = loadLocalProfile()
         return {
             displayName: prof.displayName,
-            topic: TOPICS[0],
+            topic: TOPICS[0] as string,
             difficulty: 'medium' as (typeof DIFFICULTIES)[number],
             questionCount: 10,
             timePerQuestion: 15,

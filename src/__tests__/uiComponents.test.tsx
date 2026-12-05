@@ -1,11 +1,12 @@
 import { describe, it, expect, vi, afterEach } from 'vitest'
-import { render, screen, fireEvent, act, waitFor } from '@testing-library/react'
+import { render, screen, fireEvent, act, waitFor, cleanup } from '@testing-library/react'
 import { MemoryRouter, Routes, Route } from 'react-router-dom'
 import JoinRoom from '../pages/JoinRoom'
 import CreateRoom from '../pages/CreateRoom'
 import GameArena from '../pages/GameArena'
+import Home from '../pages/Home'
 import { supabase } from '../lib/supabase'
-import { saveGameState } from '../lib/gameLogic'
+import { saveGameState, saveWaitingRoom, saveLocalProfile, TRIVIA_TOPICS } from '../lib/gameLogic'
 import BattleProgressBar from '../components/BattleProgressBar'
 import ErrorBoundary from '../components/ErrorBoundary'
 import VsSplash from '../components/VsSplash'
@@ -13,6 +14,7 @@ import PlayerBadge from '../components/PlayerBadge'
 
 describe('UI components & regression checks', () => {
     afterEach(() => {
+        cleanup()
         vi.useRealTimers()
         vi.restoreAllMocks()
         localStorage.clear()
@@ -273,5 +275,43 @@ describe('UI components & regression checks', () => {
                 }),
             })
         )
+    })
+
+    it('Home renders upgraded Host/Join cards, felt identity, non-clickable 15-topic showcase, and waiting room resume link', () => {
+        saveLocalProfile({
+            displayName: 'Arthur',
+            titleId: 'grand_maester',
+            tableTheme: 'forest_felt',
+        })
+        saveWaitingRoom({
+            roomCode: 'XYZ789',
+            matchId: 'match-wait-1',
+            playerId: 'p1',
+            isLocal: false,
+            topic: 'Marvel',
+            difficulty: 'medium',
+            questionCount: 10,
+            timePerQuestion: 15,
+        })
+
+        render(
+            <MemoryRouter>
+                <Home />
+            </MemoryRouter>
+        )
+
+        expect(screen.getByText('Arthur')).toBeTruthy()
+        expect(screen.getByText(/Grand Maester • Profile/i)).toBeTruthy()
+        expect(screen.getByText('Online or Local Duel')).toBeTruthy()
+        expect(screen.getByRole('link', { name: /Host a Table/i }).getAttribute('href')).toBe('/create')
+        expect(screen.getByRole('link', { name: /Join a Duel/i }).getAttribute('href')).toBe('/join')
+        expect(screen.getByRole('link', { name: /XYZ789/i }).getAttribute('href')).toBe('/create')
+        expect(screen.queryByRole('textbox')).toBeNull()
+
+        for (const topic of TRIVIA_TOPICS) {
+            expect(screen.getByText(topic)).toBeTruthy()
+            expect(screen.queryByRole('link', { name: topic })).toBeNull()
+            expect(screen.queryByRole('button', { name: topic })).toBeNull()
+        }
     })
 })

@@ -14,6 +14,8 @@ const CreateRoom = lazy(() => import('./pages/CreateRoom'))
 const JoinRoom = lazy(() => import('./pages/JoinRoom'))
 const GameArena = lazy(() => import('./pages/GameArena'))
 const Results = lazy(() => import('./pages/Results'))
+const TournamentHub = lazy(() => import('./pages/TournamentHub'))
+const TournamentBracket = lazy(() => import('./pages/TournamentBracket'))
 
 const PageLoader = () => (
     <div className="min-h-[100dvh] flex items-center justify-center bg-wood-darker">
@@ -32,6 +34,8 @@ const AudioSceneRouter = () => {
             setBgmScene('duel')
         } else if (location.pathname.startsWith('/results/')) {
             setBgmScene('results')
+        } else if (location.pathname.startsWith('/tournament/')) {
+            setBgmScene('waiting')
         } else {
             setBgmScene('hall')
         }
@@ -68,6 +72,8 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
                             <Route path="/profile" element={<Profile />} />
                             <Route path="/create" element={<CreateRoom />} />
                             <Route path="/join" element={<JoinRoom />} />
+                            <Route path="/tournament" element={<TournamentHub />} />
+                            <Route path="/tournament/:tournamentId" element={<TournamentBracket />} />
                             <Route path="/game/:matchId" element={<GameArena />} />
                             <Route path="/results/:matchId" element={<Results />} />
                         </Routes>

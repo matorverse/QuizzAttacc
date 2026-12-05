@@ -16,13 +16,17 @@ const preloadProfile = () => {
     void import('./Profile')
 }
 
+const preloadTournament = () => {
+    void import('./TournamentHub')
+}
+
 export default function Home() {
     const profile = loadLocalProfile()
     const title = getTitleOption(profile.titleId)
 
     return (
         <div className="min-h-[100dvh] flex flex-col justify-center items-center py-6 px-4 sm:p-6 md:p-8">
-            <div className="max-w-4xl w-full mx-auto">
+            <div className="max-w-5xl w-full mx-auto">
                 {/* Profile Quick Pill */}
                 <div className="flex justify-end mb-4">
                     <Link
@@ -60,8 +64,8 @@ export default function Home() {
                     </p>
                 </div>
 
-                {/* Action Cards */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6 mb-8 sm:mb-10">
+                {/* Action Cards (3 Equal Columns: Host, Join, Tournament) */}
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4 sm:gap-5 mb-8 sm:mb-10">
                     {/* Create Room Card */}
                     <Link
                         to="/create"
@@ -70,10 +74,10 @@ export default function Home() {
                         onMouseEnter={preloadCreate}
                         onFocus={preloadCreate}
                     >
-                        <div className="wood-panel hover:border-gold hover:shadow-gold-glow transition-all duration-300 h-full flex flex-col items-center text-center p-5 sm:p-8 relative overflow-hidden">
+                        <div className="wood-panel hover:border-gold hover:shadow-gold-glow transition-all duration-300 h-full flex flex-col items-center text-center p-5 sm:p-6 md:p-7 relative overflow-hidden">
                             <div className="absolute top-0 right-0 w-24 h-24 bg-gold/5 rounded-full blur-2xl pointer-events-none"></div>
-                            <div className="w-12 h-12 sm:w-16 sm:h-16 bg-gradient-to-br from-gold-light to-gold border-2 border-gold-dark rounded-2xl flex items-center justify-center mb-3 sm:mb-5 text-wood-darker group-hover:scale-110 transition-transform shadow-md flex-shrink-0">
-                                <svg className="w-6 h-6 sm:w-8 sm:h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <div className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 bg-gradient-to-br from-gold-light to-gold border-2 border-gold-dark rounded-2xl flex items-center justify-center mb-3 sm:mb-4 text-wood-darker group-hover:scale-110 transition-transform shadow-md flex-shrink-0">
+                                <svg className="w-6 h-6 sm:w-7 sm:h-7 md:w-8 md:h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M12 4v16m8-8H4" />
                                 </svg>
                             </div>
@@ -92,16 +96,38 @@ export default function Home() {
                         onMouseEnter={preloadJoin}
                         onFocus={preloadJoin}
                     >
-                        <div className="wood-panel hover:border-gold hover:shadow-gold-glow transition-all duration-300 h-full flex flex-col items-center text-center p-5 sm:p-8 relative overflow-hidden">
+                        <div className="wood-panel hover:border-gold hover:shadow-gold-glow transition-all duration-300 h-full flex flex-col items-center text-center p-5 sm:p-6 md:p-7 relative overflow-hidden">
                             <div className="absolute top-0 right-0 w-24 h-24 bg-gold/5 rounded-full blur-2xl pointer-events-none"></div>
-                            <div className="w-12 h-12 sm:w-16 sm:h-16 bg-gradient-to-br from-wood-light to-wood-medium border-2 border-gold/60 rounded-2xl flex items-center justify-center mb-3 sm:mb-5 text-gold group-hover:scale-110 transition-transform shadow-md flex-shrink-0">
-                                <svg className="w-6 h-6 sm:w-8 sm:h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <div className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 bg-gradient-to-br from-wood-light to-wood-medium border-2 border-gold/60 rounded-2xl flex items-center justify-center mb-3 sm:mb-4 text-gold group-hover:scale-110 transition-transform shadow-md flex-shrink-0">
+                                <svg className="w-6 h-6 sm:w-7 sm:h-7 md:w-8 md:h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M11 16l-4-4m0 0l4-4m-4 4h14m-5 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h7a3 3 0 013 3v1" />
                                 </svg>
                             </div>
                             <h2 className="text-xl sm:text-2xl font-serif font-bold mb-1.5 sm:mb-2 text-gold tracking-wide">Join a Duel</h2>
                             <p className="text-parchment-muted text-xs sm:text-sm font-body leading-relaxed">
                                 Enter a 6-character tavern room code to enter an active match
+                            </p>
+                        </div>
+                    </Link>
+
+                    {/* Tournament Bracket Card */}
+                    <Link
+                        to="/tournament"
+                        className="group"
+                        onClick={() => playClick()}
+                        onMouseEnter={preloadTournament}
+                        onFocus={preloadTournament}
+                    >
+                        <div className="wood-panel hover:border-gold hover:shadow-gold-glow transition-all duration-300 h-full flex flex-col items-center text-center p-5 sm:p-6 md:p-7 relative overflow-hidden">
+                            <div className="absolute top-0 right-0 w-24 h-24 bg-burgundy/20 rounded-full blur-2xl pointer-events-none"></div>
+                            <div className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 bg-gradient-to-br from-burgundy-light to-burgundy border-2 border-gold/70 rounded-2xl flex items-center justify-center mb-3 sm:mb-4 text-gold-light group-hover:scale-110 transition-transform shadow-md flex-shrink-0">
+                                <svg className="w-6 h-6 sm:w-7 sm:h-7 md:w-8 md:h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M8 21h8M12 17v4M7 4h10v4a5 5 0 01-10 0V4zM7 6H5a2 2 0 00-2 2v1a3 3 0 003 3h1M17 6h2a2 2 0 012 2v1a3 3 0 01-3 3h-1" />
+                                </svg>
+                            </div>
+                            <h2 className="text-xl sm:text-2xl font-serif font-bold mb-1.5 sm:mb-2 text-gold-light tracking-wide">Tournament</h2>
+                            <p className="text-parchment-muted text-xs sm:text-sm font-body leading-relaxed">
+                                Host or join a 4 or 8-player elimination cup and climb the bracket
                             </p>
                         </div>
                     </Link>

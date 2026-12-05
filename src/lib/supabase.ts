@@ -231,6 +231,18 @@ export interface SubmitAnswerResponse {
     error?: string
 }
 
+export interface MatchResultsTournamentInfo {
+    tournamentId: string
+    title: string
+    status: 'lobby' | 'active' | 'finished' | 'cancelled'
+    roundNumber: number
+    totalRounds: number
+    slotIndex: number
+    slotWinnerId?: string | null
+    tiebreakApplied?: boolean
+    championId?: string | null
+}
+
 export interface MatchResultsPayload {
     success: boolean
     error?: string
@@ -241,4 +253,78 @@ export interface MatchResultsPayload {
     forfeitedBy?: string | null
     forfeitReason?: string | null
     matchStatus?: MatchStatus
+    tournament?: MatchResultsTournamentInfo | null
+}
+
+export type TournamentStatus = 'lobby' | 'active' | 'finished' | 'cancelled'
+export type TournamentSlotStatus = 'pending' | 'ready' | 'active' | 'finished'
+export type TournamentSeedingMode = 'random' | 'join_order'
+
+export interface TournamentInfo {
+    id: string
+    code: string | null
+    hostId: string
+    title: string
+    topic: string
+    difficulty: DifficultyLevel
+    questionCount: number
+    timePerQuestion: number
+    tableTheme: string
+    maxPlayers: 4 | 8
+    totalRounds: 2 | 3
+    currentRound: number
+    seedingMode: TournamentSeedingMode
+    status: TournamentStatus
+    championId?: string | null
+    startedAt?: string | null
+    finishedAt?: string | null
+    createdAt: string
+}
+
+export interface TournamentParticipant {
+    playerId: string
+    displayName: string
+    avatarId: string
+    frameId: string
+    titleId: string
+    seed?: number | null
+    eliminatedInRound?: number | null
+    isHost: boolean
+    joinedAt: string
+}
+
+export interface TournamentSlot {
+    id: string
+    roundNumber: number
+    slotIndex: number
+    matchId?: string | null
+    player1Id?: string | null
+    player2Id?: string | null
+    player1Score: number
+    player2Score: number
+    winnerId?: string | null
+    loserId?: string | null
+    tiebreakApplied: boolean
+    status: TournamentSlotStatus
+    nextSlotId?: string | null
+    nextSlotPosition?: 1 | 2 | null
+    forfeitedBy?: string | null
+    forfeitReason?: string | null
+    startedAt?: string | null
+}
+
+export interface TournamentStatePayload {
+    success: boolean
+    error?: string
+    tournament?: TournamentInfo
+    participants?: TournamentParticipant[]
+    slots?: TournamentSlot[]
+    caller?: {
+        playerId?: string | null
+        isParticipant: boolean
+        isHost: boolean
+        myActiveSlotId?: string | null
+        myActiveMatchId?: string | null
+        eliminatedInRound?: number | null
+    }
 }

@@ -1,11 +1,18 @@
 import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
-import { supabase, MatchSummary, Player, MatchResultsPayload } from '../lib/supabase'
+import {
+    supabase,
+    MatchSummary,
+    Player,
+    MatchResultsPayload,
+    MatchResultsTournamentInfo,
+} from '../lib/supabase'
 import {
     getMatchCredentials,
     getPersistentPlayerId,
     saveRematchPreset,
     clearRematchPreset,
+    getTournamentRoundLabel,
 } from '../lib/gameLogic'
 import { getTableThemeOption } from '../lib/cosmetics'
 import { playVictory, playTie, playDefeat, playClick } from '../lib/audio'
@@ -22,6 +29,7 @@ export default function Results() {
     const [tableTheme, setTableTheme] = useState('mahogany')
     const [forfeitNote, setForfeitNote] = useState<string | null>(null)
     const [isWinner, setIsWinner] = useState(false)
+    const [tournamentInfo, setTournamentInfo] = useState<MatchResultsTournamentInfo | null>(null)
 
     useEffect(() => {
         if (!matchId) {
@@ -163,6 +171,11 @@ export default function Results() {
                 setSummary(payload.summary)
                 setPlayer1(payload.player1 || null)
                 setPlayer2(payload.player2 || null)
+                setTournamentInfo(payload.tournament || null)
+
+                if (payload.tournament?.tournamentId) {
+                    void import('./TournamentBracket')
+                }
 
                 if (payload.roomSettings) {
                     if (payload.roomSettings.tableTheme) {
@@ -179,17 +192,20 @@ export default function Results() {
                     setForfeitNote(
                         payload.forfeitReason === 'opponent_timeout'
                             ? `${forfeiterName || 'Opponent'} timed out after the grace period.`
-                            : `${forfeiterName || 'A challenger'} conceded the duel.`
+                            : payload.forfeitReason === 'host_walkover'
+                              ? `Bracket walkover awarded against ${forfeiterName || 'challenger'}.`
+                              : `${forfeiterName || 'A challenger'} conceded the duel.`
                     )
                 }
 
                 const matchCreds = getMatchCredentials(matchId)
                 const myId = matchCreds?.playerId || getPersistentPlayerId()
+                const effectiveWinnerId = payload.tournament?.slotWinnerId ?? payload.summary.winner_id
 
-                if (!payload.summary.winner_id) {
+                if (!effectiveWinnerId) {
                     playTie()
                 } else if (myId) {
-                    const won = payload.summary.winner_id === myId
+                    const won = effectiveWinnerId === myId
                     setIsWinner(won)
                     if (won) {
                         playVictory()
@@ -265,7 +281,8 @@ export default function Results() {
         )
     }
 
-    const isTie = !summary.winner_id
+    const effectiveWinnerId = tournamentInfo?.slotWinnerId ?? summary.winner_id
+    const isTie = !effectiveWinnerId
     const p1Name = player1?.display_name || 'Host'
     const p2Name = player2?.display_name || 'Waiting Guest'
     const p1Acc = Number(summary.player1_accuracy || 0)
@@ -279,6 +296,11 @@ export default function Results() {
             <div className="max-w-4xl mx-auto">
                 {/* Winner Announcement */}
                 <div className="text-center mb-10 animate-scale-in">
+                    {tournamentInfo && (
+                        <div className="mb-3 inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-wood-dark/90 border border-gold/45 text-xs font-serif text-gold uppercase tracking-wider">
+                            🏆 {tournamentInfo.title} • {getTournamentRoundLabel(tournamentInfo.roundNumber, tournamentInfo.totalRounds)}
+                        </div>
+                    )}
                     {isTie ? (
                         <>
                             <div className="text-6xl mb-3">🤝</div>
@@ -291,9 +313,15 @@ export default function Results() {
                         <>
                             <div className="text-6xl mb-3">🏆</div>
                             <h1 className="text-4xl md:text-6xl font-serif font-bold mb-2 text-gold-gradient">
-                                Victory is Yours!
+                                {tournamentInfo ? 'Bracket Victory!' : 'Victory is Yours!'}
                             </h1>
-                            <p className="text-lg font-serif text-parchment-dark">You have claimed top honor at the tavern table!</p>
+                            <p className="text-lg font-serif text-parchment-dark">
+                                {tournamentInfo
+                                    ? tournamentInfo.roundNumber >= tournamentInfo.totalRounds
+                                        ? 'You claimed the Tournament Championship!'
+                                        : 'You advance deeper into the tournament bracket!'
+                                    : 'You have claimed top honor at the tavern table!'}
+                            </p>
                         </>
                     ) : (
                         <>
@@ -301,8 +329,17 @@ export default function Results() {
                             <h1 className="text-4xl md:text-6xl font-serif font-bold mb-2 text-gold">
                                 Valorous Effort!
                             </h1>
-                            <p className="text-lg font-serif text-parchment-dark">A well-fought battle. Victory awaits next time!</p>
+                            <p className="text-lg font-serif text-parchment-dark">
+                                {tournamentInfo
+                                    ? 'Eliminated from the bracket — cheer on the remaining finalists!'
+                                    : 'A well-fought battle. Victory awaits next time!'}
+                            </p>
                         </>
+                    )}
+                    {tournamentInfo?.tiebreakApplied && (
+                        <div className="mt-3 inline-block px-4 py-1.5 rounded-full bg-wood-dark border border-gold/30 text-xs font-serif text-gold-light">
+                            ⚖️ Bracket Tiebreak Applied: Higher accuracy / top seed advances
+                        </div>
                     )}
                     {forfeitNote && (
                         <div className="mt-3 inline-block px-4 py-1.5 rounded-full bg-wood-dark border border-gold/30 text-xs font-serif text-gold-light">
@@ -314,7 +351,7 @@ export default function Results() {
                 {/* Score Comparison */}
                 <div className="grid md:grid-cols-2 gap-6 mb-8">
                     {/* Player 1 */}
-                    <div className={`card-parchment ${summary.winner_id === summary.player1_id ? 'border-2 border-gold ring-2 ring-gold/40' : ''}`}>
+                    <div className={`card-parchment ${effectiveWinnerId === summary.player1_id ? 'border-2 border-gold ring-2 ring-gold/40' : ''}`}>
                         <div className="text-center">
                             <div className="flex justify-center mb-3">
                                 <PlayerBadge
@@ -337,7 +374,7 @@ export default function Results() {
                     </div>
 
                     {/* Player 2 */}
-                    <div className={`card-parchment ${summary.player2_id && summary.winner_id === summary.player2_id ? 'border-2 border-gold ring-2 ring-gold/40' : ''}`}>
+                    <div className={`card-parchment ${summary.player2_id && effectiveWinnerId === summary.player2_id ? 'border-2 border-gold ring-2 ring-gold/40' : ''}`}>
                         <div className="text-center">
                             <div className="flex justify-center mb-3">
                                 <PlayerBadge
@@ -389,21 +426,37 @@ export default function Results() {
 
                 {/* Actions */}
                 <div className="flex flex-col sm:flex-row gap-4 justify-center">
-                    <button
-                        type="button"
-                        id="instant-rematch-btn"
-                        onClick={handleInstantRematch}
-                        className="btn-primary flex items-center justify-center gap-2"
-                    >
-                        ⚡ Instant Rematch
-                    </button>
-                    <button
-                        type="button"
-                        onClick={handleHostNewTable}
-                        className="btn-secondary flex items-center justify-center gap-2"
-                    >
-                        🔄 Host New Table
-                    </button>
+                    {tournamentInfo ? (
+                        <button
+                            type="button"
+                            id="back-to-bracket-btn"
+                            onClick={() => {
+                                playClick()
+                                navigate(`/tournament/${tournamentInfo.tournamentId}`)
+                            }}
+                            className="btn-primary flex items-center justify-center gap-2"
+                        >
+                            🏆 Return to Tournament Bracket
+                        </button>
+                    ) : (
+                        <>
+                            <button
+                                type="button"
+                                id="instant-rematch-btn"
+                                onClick={handleInstantRematch}
+                                className="btn-primary flex items-center justify-center gap-2"
+                            >
+                                ⚡ Instant Rematch
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleHostNewTable}
+                                className="btn-secondary flex items-center justify-center gap-2"
+                            >
+                                🔄 Host New Table
+                            </button>
+                        </>
+                    )}
                     <button
                         type="button"
                         onClick={() => {

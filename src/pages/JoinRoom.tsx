@@ -11,18 +11,9 @@ import {
     getPersistentIdentity,
     savePersistentIdentity,
     clearWaitingRoom,
+    withTimeout,
 } from '../lib/gameLogic'
 import { playClick, playOpponentJoined } from '../lib/audio'
-
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
-    let timer: ReturnType<typeof setTimeout>
-    return Promise.race([
-        promise.finally(() => clearTimeout(timer)),
-        new Promise<never>((_, reject) => {
-            timer = setTimeout(() => reject(new Error(label)), ms)
-        }),
-    ])
-}
 
 export default function JoinRoom() {
     const navigate = useNavigate()

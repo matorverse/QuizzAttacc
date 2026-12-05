@@ -25,6 +25,76 @@ const MATCH_CREDENTIALS_KEY = 'quizexe_match_credentials'
 const DISPLAY_NAME_KEY = 'quizexe_display_name'
 const REMATCH_PRESET_KEY = 'quizexe_rematch_preset'
 const WAITING_ROOM_KEY = 'quizexe_waiting_room'
+const ACTIVE_TOURNAMENT_KEY = 'quizexe_active_tournament'
+
+export const TRIVIA_TOPICS = [
+    'General Knowledge',
+    'Science',
+    'History',
+    'Pop Culture',
+    'Sports',
+    'Movies',
+    'TV Shows',
+    'Video Games',
+    'Music',
+    'Anime & Manga',
+    'Mythology',
+    'Geography',
+    'Tech & Computing',
+    'Comics',
+    'Marvel',
+] as const
+
+export const DIFFICULTIES = ['easy', 'medium', 'hard'] as const
+export const QUESTION_COUNTS = [5, 10, 15] as const
+export const TIME_OPTIONS = [10, 15, 20, 30] as const
+
+export function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
+    let timer: ReturnType<typeof setTimeout>
+    return Promise.race([
+        promise.finally(() => clearTimeout(timer)),
+        new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error(label)), ms)
+        }),
+    ])
+}
+
+export interface ActiveTournamentRef {
+    tournamentId: string
+    code?: string | null
+    title?: string
+}
+
+export const saveActiveTournament = (ref: ActiveTournamentRef): void => {
+    if (!ref.tournamentId) return
+    const ls = typeof localStorage !== 'undefined' ? localStorage : undefined
+    safeSetStorage(ls, ACTIVE_TOURNAMENT_KEY, JSON.stringify(ref))
+}
+
+export const loadActiveTournament = (): ActiveTournamentRef | null => {
+    const ls = typeof localStorage !== 'undefined' ? localStorage : undefined
+    const raw = safeGetStorage(ls, ACTIVE_TOURNAMENT_KEY)
+    if (!raw) return null
+    try {
+        const parsed = JSON.parse(raw)
+        return parsed?.tournamentId ? (parsed as ActiveTournamentRef) : null
+    } catch {
+        return null
+    }
+}
+
+export const clearActiveTournament = (): void => {
+    const ls = typeof localStorage !== 'undefined' ? localStorage : undefined
+    safeRemoveStorage(ls, ACTIVE_TOURNAMENT_KEY)
+}
+
+export const getTournamentRoundLabel = (roundNumber: number, totalRounds: number): string => {
+    const remaining = totalRounds - roundNumber
+    if (remaining <= 0) return 'Grand Final'
+    if (remaining === 1) return 'Semifinals'
+    if (remaining === 2) return 'Quarterfinals'
+    return `Round ${roundNumber}`
+}
 
 function safeGetStorage(storage: Storage | undefined, key: string): string | null {
     if (!storage) return null

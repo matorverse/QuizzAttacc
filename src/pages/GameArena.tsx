@@ -11,6 +11,7 @@ import {
 import {
     loadGameState,
     getMatchCredentials,
+    getPersistentIdentity,
     loadLocalProfile,
     getStreakText,
     decodeHtmlEntities,
@@ -150,8 +151,9 @@ export default function GameArena() {
 
     const creds = useMemo(() => getMatchCredentials(matchId), [matchId])
     const savedGame = useMemo(() => loadGameState(), [])
-    const playerId = creds?.playerId || savedGame?.playerId || ''
-    const playerSecret = creds?.playerSecret || savedGame?.playerSecret
+    const persistent = useMemo(() => getPersistentIdentity(), [])
+    const playerId = creds?.playerId || savedGame?.playerId || persistent?.playerId || ''
+    const playerSecret = creds?.playerSecret || savedGame?.playerSecret || persistent?.playerSecret
 
     const prefetchedQuestionsRef = useRef<Record<number, PublicQuestion>>({})
     const processedScoreIdsRef = useRef<Set<string>>(new Set())
